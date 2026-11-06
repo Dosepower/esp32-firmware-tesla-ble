@@ -1,0 +1,8 @@
+{
+  "schema": "warp4-official-verifier-v1",
+  "preset": "warp:v1",
+  "publisher": "Tinkerforge GmbH",
+  "public_key_sha256": null,
+  "official_reference_sha256": null,
+  "status": "BLOCKED: authentic official WARP public key and independently approved fingerprint unavailable"
+}

@@ -1,0 +1,72 @@
+{
+  "schema": "warp4-installer-sdk-lock-v1",
+  "manifest_sha256": null,
+  "sdk_inventory_sha256": "452f6ba5b2788ff85f69a3c8f3ef52c24c669c069d4450954130d71f8474a84a",
+  "pins": {
+    "builder": [
+      "https://github.com/espressif/esp32-arduino-lib-builder.git",
+      "27f49ef07016649a7de23fb91f3392961b3b4098"
+    ],
+    "esp-idf-secure": [
+      "https://github.com/espressif/esp-idf.git",
+      "d2a01b4ca9b8589272fb0d69791d8c02ee524ad3"
+    ],
+    "builder/components/arduino": [
+      "https://github.com/Tinkerforge/arduino-esp32.git",
+      "0ca24d74b6ec582e2780a9fdc9aadead8e272739"
+    ]
+  },
+  "baseline_source_gaps": [
+    {
+      "component": "builder",
+      "revision": "d5a56a1"
+    },
+    {
+      "component": "esp-idf",
+      "revision": "d2a6bf5f2b4"
+    },
+    {
+      "component": "arduino",
+      "revision": "fa903c6b9"
+    }
+  ],
+  "recipe_inputs": {
+    "lib-builder/tesla_sdk.py": "61395478e703a8d567c589b284ecd76a521004852fa8dcd27858f463700ff811",
+    "lib-builder/defconfig.esp32secure": "fbe96413ff487c9e0f9355c523e61ac59f434a175749e0b4d1ee3078856d67d3",
+    "lib-builder/defconfig.warp4-tesla-ble": "b93b5a16e76945ff6755849156d259fd4ab1fcaffdde4c339d564dbc12e76f87",
+    "patches/lib-builder/components/arduino/0001-Freeze-managed-components.patch": "dcfe52c92c3ff16f6491a702117c6e92533998c2171c228ffc87315fa1a795b1",
+    "patches/lib-builder/esp-idf/0001-lwip-Increase-DNS_TABLE_SIZE-to-12.patch": "2faf06eeca31777441ddb64caded0ab71b7c3809eb5956bac29ebc03e2341370",
+    "patches/lib-builder/esp-idf/0002-lwIP-Force-enable-LWIP_ESP_NETIF_DATA-for-WireGuard.patch": "b35b305ea5f3113028764e377952a250ee25f9d229dc1dabda4b5f20865b4bf0",
+    "patches/lib-builder/esp-idf/0003-lwIP-Faster-DHCP-duplicate-address-check.patch": "303a99a4e812d8bc053e2a68e4cbbc7910a446e1349b46332b7f7e99c062b611",
+    "patches/lib-builder/esp-idf/0004-i2c-Fix-stuck-interrupt-after-a-timeout.patch": "e21e2454aacebf291d01114192b2e0bb455068262ec93f95823783b8b39cd4d9",
+    "patches/lib-builder/esp-idf/0005-tcp_transport-Fix-esp_tls_connect_async-error-reporting.patch": "2203368bbc9026ada3a6fc7c4143120f32e1dc05a914bac157634517edfba742",
+    "patches/lib-builder/esp-idf/0006-esp-tls-Fix-async-connect-failure-handling.patch": "9924d555ea9342e03882b4b90ec33ca96b374b9cc80fad7b34236efcfe71a510",
+    "patches/lib-builder/esp-idf/0007-mbedtls-Return-sensible-error-code-when-a-socket-is-.patch": "c1bfdbf9399ac497c7a61c3384eff7c9aa939aca1c9119d23bbfae8aa164c29f",
+    "patches/lib-builder/esp-idf/0008-esp-http-client-Avoid-premature-download-end.patch": "d9a623cb07224740a056bd87c201314f48e03ffb5da40207e4851321a09ebd7b",
+    "patches/lib-builder/esp-idf/0009-heap-Add-MALLOC_CAP_IRAM-reserve-regions-for-manual-.patch": "1b2350607235cc5b07a36bb1db5c5d7d0fb9f64060eb28d36bdcd95f63673a12",
+    "patches/lib-builder/esp-idf/0010-mbedtls-Replace-include_next-with-relative-paths.patch": "200dfc67d595fb43052ddb483d204164b935b2e20c1f21c827c21833ab12d657",
+    "patches/lib-builder/esp-idf/0011-esp_httpX_server-Add-HTTPS-multi-port-mode.patch": "14205e168cf8b5a76b55266265ca55c8fab3836c120eac05fa3281e93c1e5d2f",
+    "patches/lib-builder/esp-idf/0012-misc-Adjust-to-MbedTLS-hacks.patch": "de5610562bd59024e2e69c781ce2fcb913bf86f03f529b4906ba51bde49f804c",
+    "patches/lib-builder/esp-idf/0013-lwip-Adjust-ARP-options.patch": "3e3997b3c62c3808b6096ce5aecec93da898b73e5bcd3f8327108506fa1ee48b",
+    "patches/lib-builder/esp-idf/0014-feat-netif-default-netif-override-removal-and-re-reselect.patch": "d0627e8fb10884c1d4f639a5b9aec3ca60a4723fd57c5a92025d0d5d2512f749",
+    "patches/lib-builder/esp-idf/0015-ota-Fix-esp_ota_get_running_partition.patch": "7a5adc49e37fd411cafd30bdce97129d8d9c20f10273107dc0deba145e688deb",
+    "patches/lib-builder/esp-idf/0016-coredump-Speed-up-core-dump-check.patch": "aef22bcb923b088f4e61c2ad4a8ccc910a54de9fc8de6011cbab254bf740926e",
+    "patches/lib-builder/esp-idf/0017-Support-optional-Secure-Boot-v2.patch": "1bf2958ce552f9244843464d131bf995d90958acf2e32987c7eeca374f8ac5e5",
+    "patches/lib-builder/esp-idf/0018-esp_partition-Allow-overriding-Flash-decryption-func.patch": "ff44d30d8bed0ffb4516883d89b9a5da683a92dd8eee4594b9500a42ff3ff0b5",
+    "patches/lib-builder/esp-idf/components/lwip/lwip/0001-dns-Add-dns_removehost.patch": "b48d04babbcac567c8496034d8595c9b50f2084cb7c4f16d01db453ed4e74eaf",
+    "patches/lib-builder/esp-idf/components/lwip/lwip/0002-dns-Enforce-a-minimum-TTL-of-5s.patch": "d74f129264e25a997511cbaaeeb682524f36c1bd28b8b580155937b8f50a4246",
+    "patches/lib-builder/esp-idf/components/lwip/lwip/0003-tcp-Fix-lingering-in-LAST_ACK-state.patch": "5928094387795b8a79936cddbf2490da5ae03321d4f346c082ba2dd121fc0418",
+    "patches/lib-builder/esp-idf/components/mbedtls/mbedtls/0001-ssl_tls-Add-work-around-for-broken-asymmetric-buffer.patch": "359ddb1f3899d7fca095be8591054ec2f3edb46c8ec5f37ba18b87bcc53f154a",
+    "patches/lib-builder/esp-idf/components/mbedtls/mbedtls/0002-error-Always-include-NET-errors.patch": "76831813fa8a97d93692756f489eac506a1e7a5ba7dc0265960fb8310abee152",
+    "patches/lib-builder/esp-idf/components/mbedtls/mbedtls/0003-ecp-bignum-Hacks-to-optimize-ECDSA-and-ECDHE.patch": "128721c98a1bd842062c60c28d0df063b266bd8de7fc2ce305900df08139db48",
+    "patches/lib-builder/esp-idf/components/mbedtls/mbedtls/0004-Allow-TLS-1.3-sig-algs-in-TLS-1.2.patch": "020d64c6032d38bab29fc8bd607cc34f6261017f87b55557fb0561d60d252943",
+    "patches/lib-builder/esp-idf/components/mbedtls/mbedtls/0005-Add-weakly-linked-default-callback-for-TLS-key-expor.patch": "1bfb0a145f8dd7f2efe5fe33ec4ccefbc92d6699f312642676f26098e4e70eb6",
+    "patches/lib-builder/esp-idf/components/mqtt/esp-mqtt/0001-Add-esp_mqtt_client_en-disable_receive.patch": "a92d98f7240da3d42c3c76054073074b66f3ffd9624466aee8792e87f0f4b3c9",
+    "patches/lib-builder/esp-idf/components/mqtt/esp-mqtt/0002-mqtt-Set-ws-path-if-not-set-via-passed-uri.patch": "b687c7e66b0632eaf458e83be88f1015b2a75fe65fbf92eb2c380e7c1c4d7669",
+    "patches/lib-builder/managed_components/espressif__mdns/0004-mdns-Place-static-buffer-to-assemble-packets-on-stac.rawpatch": "c7046dba167e45f57e1ed522a47c2d1db82ff067917d269d8e9ea23f221ccdff",
+    "patches/lib-builder-pre/0001-Disable-unused-components.patch": "5606e5283aea64ffa1c27a1714634f409a2c54bf5ba2b31edc10922d8ee7e895",
+    "patches/lib-builder-pre/0002-Use-Tinkerforge-arduino-esp32.patch": "d1b8c0145b6b2b9c58ff42db07430bd62bb5df978785b92503ee076ba35d8a36",
+    "patches/lib-builder-pre/0003-Don-t-build-unused-variants.patch": "ce081cefdcc12d7ef107c7985551cca2fe4ddf7aae6934d76f96ed5deb6658d1"
+  },
+  "status": "BLOCKED: no independently approved full source/build closure or external manifest anchor; review SDK is input only"
+}
