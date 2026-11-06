@@ -13,6 +13,7 @@ import { InputText } from "../../ts/components/input_text";
 import { teslaKeyStatus, teslaVehicleReady, teslaBluetoothReady } from "./action_policy";
 import { pairingOutcomeReason } from "./pairing_outcome";
 import { formatSocReceiveTime } from "./soc_time";
+import { teslaSelectableIndices } from "./profile_eligibility";
 
 // Firmware-validated periodic range 300..3600 s (tesla_vehicle/profiles poll_interval);
 // legacy saved values below 300 s are normalized by the firmware and never offered again.
@@ -42,6 +43,20 @@ interface View {
 
 // Spinner as used by the existing WARP config form (config_form.tsx).
 const Busy = (props: {text: string}) => <Fragment><span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" style="vertical-align: middle;"></span>{props.text}</Fragment>;
+
+// Tesla-eligible WARP profiles as original ev_index values (never renumbered),
+// or undefined while the WARP vehicle list or saved Tesla profiles are unknown.
+// The global Fahrzeuge list is not affected; this only scopes the Tesla selector.
+function selectableProfiles(): number[] | undefined {
+    const evs = API.get("ev/config")?.evs, saved = API.get("tesla_vehicle/profiles");
+    if (!evs || !saved) return undefined;
+    return teslaSelectableIndices(evs, saved.entries, API.get("tesla_vehicle/guidance")?.profiles);
+}
+// Identity of a WARP profile slot; a changed MAC at the same index is another vehicle.
+function profileMac(index: number) {
+    const mac = index >= 0 ? API.get("ev/config")?.evs[index]?.mac : undefined;
+    return typeof mac === "string" ? mac.toUpperCase() : "";
+}
 
 // Inline extension of Fahrzeuge, not a second registry or a standalone page.
 export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, View> {
@@ -79,6 +94,10 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
     private owned_revision = -1;
     private bluetooth_context = "";
     private pending_command: {request: string; generation: string; revision: number; profile: Profile};
+    // True once the user chose a profile (or edited one); a default never overrides that.
+    private selection_explicit = false;
+    // MAC of the selected WARP slot when it was selected.
+    private selected_mac = "";
 
     private cancelCommand() {
         const payload = this.pending_command;
@@ -112,10 +131,12 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
         super("tesla_vehicle/profiles", () => __("tesla_vehicle.script.save_failed"), undefined, {
             tesla_state: API.get("tesla_vehicle/state"), ev_state: API.get("ev/state"),
             discovery: API.get("tesla_vehicle/discovery"), guidance: API.get("tesla_vehicle/guidance"),
-            edit_index: API.get("ev/config")?.evs.length ? 0 : -1,
+            // First Tesla-eligible WARP profile (original ev_index), none while unknown.
+            edit_index: selectableProfiles()?.[0] ?? -1,
             command_busy: false, search_error: false, command_error: false, adopted: false, details_open: false, settings_open: false, edit_binding: false,
             busy_action: '', busy_step: '',
         });
+        this.selected_mac = profileMac(this.state.edit_index);
         this.identity = this.vehicleIdentity();
         this.ev_config = JSON.stringify(API.get("ev/config"));
         this.saved_config = JSON.stringify(API.get("tesla_vehicle/profiles"));
@@ -154,6 +175,7 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
             }
             if (this.search_context && API.get("tesla_vehicle/guidance")?.generation !== this.search_generation) this.search_context = "";
             this.setState({guidance: API.get("tesla_vehicle/guidance")});
+            this.reconcileSelection();
         });
         listen("tesla_vehicle/discovery", () => {
             const discovery = API.get("tesla_vehicle/discovery");
@@ -170,6 +192,7 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
             const config = JSON.stringify(API.get("ev/config"));
             if (config !== this.ev_config) { ++this.revision; this.ev_config = config; this.search_context = ""; }
             this.setState({});
+            this.reconcileSelection();
         });
         listen("tesla_vehicle/profiles", () => {
             const config = JSON.stringify(API.get("tesla_vehicle/profiles"));
@@ -178,6 +201,7 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
                 this.saved_config = config;
             }
             this.setState({});
+            this.reconcileSelection();
         });
         const bluetoothChanged = () => {
             const context = this.bluetoothContext();
@@ -210,12 +234,43 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
         return this.isDirty() || !saved || JSON.stringify(saved.entries) !== JSON.stringify(this.state.entries);
     }
     private selectProfile = (value: string) => {
-        ++this.revision; ++this.selection_revision; this.search_context = ""; this.cancelWait?.();
-        this.setState({edit_index: parseInt(value), adopted: false, command_error: false, search_error: false, details_open: false, settings_open: false, edit_binding: false});
+        const index = parseInt(value);
+        // Only the placeholder, the current slot or a Tesla-eligible profile; a stale
+        // or forged option value for an ordinary WARP vehicle is ignored.
+        if (index !== -1 && index !== this.state.edit_index && (selectableProfiles() ?? []).indexOf(index) < 0) return;
+        this.selection_explicit = true;
+        this.applySelection(index);
     };
+    private applySelection(index: number) {
+        ++this.revision; ++this.selection_revision; this.search_context = ""; this.cancelWait?.();
+        this.selected_mac = profileMac(index);
+        this.setState({edit_index: index, adopted: false, command_error: false, search_error: false, details_open: false, settings_open: false, edit_binding: false});
+    }
+    // Listener-driven only (never from render): keeps an existing selection while its
+    // WARP slot keeps the same MAC, even if Tesla evidence later changes, so an
+    // ongoing flow is not yanked away. A deleted/reordered slot is never silently
+    // retargeted after an explicit choice; only an untouched default re-resolves.
+    private reconcileSelection() {
+        if (this.disposed) return;
+        const eligible = selectableProfiles();
+        if (!eligible) return;
+        const index = this.state.edit_index;
+        if (index >= 0 && profileMac(index) && profileMac(index) === this.selected_mac) return;
+        if (index < 0 && this.selection_explicit) return;
+        const next = this.selection_explicit ? -1 : eligible[0] ?? -1;
+        if (next === index && profileMac(next) === this.selected_mac) return;
+        this.applySelection(next);
+    }
+    // Offered selector entries: eligible profiles plus the still-identical current one.
+    private selectableItems() {
+        const eligible = selectableProfiles() ?? [], index = this.state.edit_index;
+        return index >= 0 && eligible.indexOf(index) < 0 && profileMac(index) && profileMac(index) === this.selected_mac ?
+            [...eligible, index].sort((a, b) => a - b) : eligible;
+    }
     private setProfile = (patch: Partial<Profile>) => {
         const profile = this.profile();
         if (this.disposed || profile.ev_index < 0 || !profile.ev_mac || this.command_in_progress || this.saving || this.searchBusy()) return;
+        this.selection_explicit = true;
         if (patch.vin !== undefined && patch.vin !== profile.vin) {
             if (!this.vinEditable()) return;
             patch = {...patch, ble_address: "", ble_address_type: 0, discovery_revision: 0}; this.search_context = "";
@@ -308,6 +363,7 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
     }
     private search = async () => {
         if (this.command_in_progress || !this.searchAllowed()) return;
+        this.selection_explicit = true; // a user action on this profile; never auto-retarget it
         const context = this.searchContext(), revision = this.revision;
         const selection_revision = this.selection_revision;
         this.command_in_progress = true; this.setState({command_busy: true, command_error: false, search_error: false, adopted: false});
@@ -399,6 +455,7 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
     private async command(action: 'pair' | 'poll' | 'unpair' | 'cleanup') {
         const deleting = action === 'unpair' || action === 'cleanup';
         if (this.command_in_progress || (deleting ? !this.deleteAllowed(action) : !!this.actionReason(action === 'poll'))) return;
+        this.selection_explicit = true; // a user action on this profile; never auto-retarget it
         const revision = this.revision, index = this.state.edit_index;
         const selection_revision = this.selection_revision;
         const deletion_revision = this.deletion_revision;
@@ -620,7 +677,17 @@ export class TeslaVehicle extends ConfigComponent<"tesla_vehicle/profiles", {}, 
         if (!util.render_allowed() || API.get("bluetooth/config")?.enable !== true) return null;
         if (!API.get("tesla_vehicle/profiles")) return <Fragment><FormSeparator /><h2>{__("tesla_vehicle.bluetooth.tesla_title")}</h2></Fragment>;
         const p = this.profile(), status = this.profileStatus(), evs = API.get("ev/config")?.evs ?? [];
-        const items: [string, string][] = [["-1", __("tesla_vehicle.content.select_vehicle")], ...evs.map((ev, index): [string, string] => [String(index), ev.name])];
+        const items: [string, string][] = [["-1", __("tesla_vehicle.content.select_vehicle")], ...this.selectableItems().map((index): [string, string] => [String(index), evs[index]?.name ?? ''])];
+        if (items.length === 1 && state.edit_index < 0) {
+            // No recognized Tesla profile: safe empty selector, no setup or actions.
+            return <Fragment>
+                <FormSeparator /><h2>{__("tesla_vehicle.bluetooth.tesla_title")}</h2>
+                <FormRow label={__("tesla_vehicle.content.vehicle_profile")} help={__("tesla_vehicle.content.vehicle_profile_help")}>
+                    <InputSelect items={items} value="-1" onValue={this.selectProfile} />
+                </FormRow>
+                <div class="form-text mb-2" role="status">{__("tesla_vehicle.content.no_tesla_profile")}</div>
+            </Fragment>;
+        }
         const pairReason = this.actionReason(false), pollReason = this.actionReason(true);
         const keyStatus = teslaKeyStatus(status);
         const technicalErrors = this.errors();

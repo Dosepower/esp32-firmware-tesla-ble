@@ -151,6 +151,43 @@ Tests: `test_secure_sdk.py`, `test_psram_first.py`, `test_classic_policy.py`, `t
 - `tests/`: host, cleanroom, frontend, SDK and build tests (see `testing.md`).
 - `installer_*.py`: offline OTA/metadata verification helpers used by tests. They are not part of the device update path.
 
+## Tesla-Fahrzeugauswahl im Bereich *Fahrzeuge* (nur Web-Oberfläche)
+
+Betroffene Dateien (alle Tesla-eigen, keine Upstream-Datei geändert):
+`web/src/modules/tesla_vehicle/guided_vehicle.tsx`, neu `web/src/modules/tesla_vehicle/profile_eligibility.ts`,
+`translation_de.tsx`/`translation_en.tsx`, Tests `test_tesla_selector_frontend.mjs` (neu) und `test_bootstrap_frontend.mjs` (Testdaten).
+Firmware-Logik (Backend, Kopplung, Suche, SDK, Speicher) ist unverändert; geändert wird nur, welche Profile die Tesla-Auswahl anbietet.
+
+- **Problem:** Die Auswahlliste „Fahrzeugprofil" im Tesla-Abschnitt zeigte jedes WARP-Fahrzeugprofil, also z. B. auch einen VW ID.3 oder ID.4.
+  Vorausgewählt war immer das erste Profil (Index 0), auch wenn das kein Tesla war.
+- **Änderung:**
+  - Die Tesla-Auswahl bietet nur Profile an, die als Tesla erkannt sind. Die normale Fahrzeugliste unter *Fahrzeuge* bleibt vollständig und unverändert.
+  - Erkennung, in dieser Reihenfolge:
+    1. Die EV-MAC des Profils (exakt, ohne Platzhalter) beginnt mit einer Tesla-Herstellerkennung (OUI) aus der Firmware-Tabelle `evcc_vendor_ouis` in `src/modules/iso15118/common.cpp`.
+       Die Web-Oberfläche enthält eine Kopie genau der sieben `EVCCVendor::Tesla`-Einträge; ein Test vergleicht sie mit der Firmware-Tabelle und schlägt bei jeder Abweichung fehl.
+    2. Sonst: Für genau diesen Profil-Index und genau diese MAC gibt es schon eine gespeicherte Tesla-Einrichtung mit gültiger VIN (17 Zeichen) oder gespeicherter Bluetooth-Zuordnung.
+    3. Sonst: Die Firmware meldet für diesen Profil-Index einen Schlüssel (gekoppelt, Schlüssel vorhanden oder Aufräumen nötig). So bleiben Entkoppeln und Schlüssel-Aufräumen immer erreichbar.
+    „Schlüsselstatus unbekannt" oder „kein Schlüssel" zählt nicht als Tesla-Nachweis. Fahrzeugnamen werden nie ausgewertet.
+  - Die Liste verwendet weiter den ursprünglichen Profil-Index (`ev_index`); es wird nichts neu nummeriert. Steht der VW auf Index 0 und 1 und der Tesla auf Index 2, wird Index 2 angeboten und vorausgewählt.
+  - Vorauswahl: das erste erkannte Tesla-Profil. Solange die Fahrzeugliste oder die gespeicherten Tesla-Profile noch nicht geladen sind, wird nichts vorausgewählt; kommen sie später an, wird dann ausgewählt.
+  - Eine bestehende Auswahl bleibt erhalten, solange das Profil an diesem Index dieselbe MAC hat, auch wenn sich der Tesla-Nachweis zwischendurch ändert.
+    Wird das gewählte Profil gelöscht oder verschoben (andere MAC am Index), springt die Auswahl auf „Fahrzeug auswählen", nie still auf ein anderes Fahrzeug.
+    Nur eine noch nicht vom Nutzer berührte Vorauswahl wird neu auf das erste Tesla-Profil gesetzt.
+  - Jede Auswahländerung macht laufende Bestätigungen, Suchen und Aktionen ungültig (bestehende Revisions-Prüfungen). Profil, MAC, VIN und Schlüsselbezug bleiben an den Index gebunden wie bisher.
+  - Gibt es kein erkanntes Tesla-Profil, zeigt der Abschnitt nur die leere Auswahl mit einem kurzen Hinweis, ohne VIN-Feld und ohne Aktionen.
+  - Anzeige und Auswahl lösen nie Speichern, Suchen, Koppeln, Wecken oder Abfragen aus.
+- **Nutzen:** Nicht-Tesla-Fahrzeuge erscheinen nicht mehr in der Tesla-Auswahl, und die Vorauswahl trifft das Tesla-Profil. Bereits eingerichtete Teslas bleiben erreichbar.
+- **Nachteile / Grenzen:**
+  - Die OUI-Tabelle erkennt den Hersteller des Ladekommunikations-Steuergeräts, nicht jeden Tesla. Ein Tesla mit einer dort nicht eingetragenen Kennung und ohne vorhandene Tesla-Einrichtung wird **nicht** angeboten und kann über diese Oberfläche nicht neu eingerichtet werden. Abhilfe ist ein Eintrag der Kennung in der Firmware-Tabelle (und damit in der Web-Kopie).
+  - Die Erkennung über das Tesla-Protokoll während einer laufenden Ladesitzung (Namespace-Erkennung in `iso15118`) wird für die Auswahl nicht verwendet, weil sie nicht pro Profil und nicht in der Web-Schnittstelle verfügbar ist.
+  - Profile mit Platzhalter-MAC (`xx`) werden nie angeboten; Tesla verlangt ohnehin eine exakte MAC.
+  - Eine gespeicherte Tesla-Einrichtung mit inzwischen anderer MAC am selben Index zählt nur noch, wenn die Firmware dort einen Schlüssel meldet.
+- **Prüfung:** `test_tesla_selector_frontend.mjs` mit 8 Szenarien gegen den echten Einstiegspunkt und die echte *Fahrzeuge*-Komponente: VW+Tesla gemischt, zwei Teslas mit stabilen Indizes, kein Tesla, gespeicherter Tesla mit unbekannter OUI, Löschen/Umsortieren, verspätetes Laden, veraltete Bestätigung, OUI-Liste = Firmware-Tabelle.
+  Mit der alten Komponente schlagen alle 8 an Verhaltens-Prüfungen fehl (VW angeboten bzw. VW vorausgewählt), mit der neuen bestehen alle 8.
+  Alle bisherigen Web-Tests bestehen; in `test_bootstrap_frontend.mjs` wurden nur die synthetischen MACs auf Tesla-Kennung + erfundene Geräte-Bytes umgestellt, weil die Ersteinrichtung jetzt nur für erkannte Teslas gilt.
+  Alle MACs und VINs in den Tests sind erfunden (öffentliche Hersteller-Präfixe mit fortlaufenden Geräte-Bytes, `11:22:33:44:55:*`, `5YJ3E1EA7KF00000x`).
+- **Offen:** Nicht auf einer echten Wallbox mit Tesla und Nicht-Tesla getestet.
+
 ## Unchanged on purpose
 
 These are byte-identical to upstream:

@@ -22,8 +22,10 @@ const compiled=await build({entryPoints:[fileURLToPath(new URL(`../../web/${tree
 assert(Object.keys(compiled.metafile.inputs).some(p=>p.endsWith(`/web/${tree}/modules/tesla_vehicle/guided_vehicle.tsx`)||p.endsWith(`web/${tree}/modules/tesla_vehicle/guided_vehicle.tsx`)), 'Production entrypoint must resolve the final guided component');
 const module={exports:{}};
 vm.runInNewContext(compiled.outputFiles[0].text,{module,exports:module.exports,fixture:f,structuredClone,Date:{now:()=>Date.now()+(f.offset??0)},setTimeout:(fn,ms)=>setTimeout(()=>{f.offset=(f.offset??0)+(f.advance??0);fn();},f.advance?0:ms),clearTimeout,AbortController,crypto:globalThis.crypto});
-f.values['ev/config']={evs:[0,1].map(i=>({name:`Synthetic ${i}`,mac:`11:22:33:44:55:0${i}`}))};
-f.values['ev/state']={active_ev_index:0,mac:'11:22:33:44:55:00',soc:null};
+// First use applies to recognized Tesla profiles only: synthetic device bytes behind a
+// public Tesla IEEE OUI prefix (0C:29:8F / 4C:FC:AA), never a real vehicle address.
+f.values['ev/config']={evs:[0,1].map(i=>({name:`Synthetic ${i}`,mac:`0C:29:8F:00:00:0${i}`}))};
+f.values['ev/state']={active_ev_index:0,mac:'0C:29:8F:00:00:00',soc:null};
 f.values['bluetooth/config']={enable:true};
 f.values['bluetooth/state']={supported:true,phase:'active'};
 f.values['tesla_vehicle/profiles']={entries:[0,1].map(i=>({ev_index:i,ev_mac:f.values['ev/config'].evs[i].mac,enable:false,vin:i?'5YJ3E1EA7KF000002':'5YJ3E1EA7KF000001',ble_address:'',ble_address_type:0,discovery_revision:0,poll_interval:300,wake_once:false}))};
@@ -39,14 +41,14 @@ for(const scenario of ['hex-mac','initial','second','missing','unknown','io','or
  f.values['tesla_vehicle/profiles']={entries:[]};
  f.values['tesla_vehicle/state']={profile_ev_index:-1,running:false,key_presence:'unknown'};
  const index=scenario==='second'?1:0;
- if(scenario==='hex-mac')f.values['ev/config'].evs[0].mac='AA:BB:CC:DD:00:11';
+ if(scenario==='hex-mac')f.values['ev/config'].evs[0].mac='4C:FC:AA:DD:00:11';
  const row={ev_index:index,ev_mac:f.values['ev/config'].evs[index].mac,namespace_clean:true,paired:false,key_presence:'absent',binding_fresh:false};
  if(scenario==='second')f.values['tesla_vehicle/profiles'].entries=[{ev_index:0,ev_mac:initialEvs.evs[0].mac,vin:'5YJ3E1EA7KF000001',enable:false,ble_address:'',ble_address_type:0,discovery_revision:0,poll_interval:300,wake_once:false}];
  if(['unknown','io','orphan','retained','paired'].includes(scenario)){row.namespace_clean=false;row.key_presence=scenario==='orphan'?'cleanup':['retained','paired'].includes(scenario)?'present':'unknown';row.paired=scenario==='paired';}
  f.values['tesla_vehicle/guidance']={generation:'7',revision:0,request:'',ready:false,profiles:scenario==='missing'?[]:[row]};
  const page=new module.exports.TeslaVehicle();
  if(index)page.selectProfile(String(index));
- if(scenario==='stale-mac'){f.values['ev/config'].evs[0].mac='11:22:33:44:55:09';event('ev/config');}
+ if(scenario==='stale-mac'){f.values['ev/config'].evs[0].mac='0C:29:8F:00:00:09';event('ev/config');}
  if(scenario==='stale-revision'){f.values['tesla_vehicle/profiles']={entries:[{ev_index:0,ev_mac:initialEvs.evs[0].mac,vin:'5YJ3E1EA7KF000001',enable:false,ble_address:'',ble_address_type:0,discovery_revision:0,poll_interval:300,wake_once:false}]};event('tesla_vehicle/profiles');}
  if(scenario==='cross-vin'){row.namespace_clean=false;row.key_presence='present';f.values['tesla_vehicle/state']={profile_ev_index:0,key_presence:'present',key_present:true,paired:false};event('tesla_vehicle/state');page.setState({entries:[{ev_index:0,ev_mac:initialEvs.evs[0].mac,vin:'5YJ3E1EA7KF000001',enable:false,ble_address:'',ble_address_type:0,discovery_revision:0,poll_interval:300,wake_once:false}]});}
  const input=walk(page.render({},page.state)).find(n=>n.type==='InputText'&&typeof n.props.onValue==='function');assert(input);

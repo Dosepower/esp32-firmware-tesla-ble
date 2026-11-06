@@ -32,6 +32,8 @@ This is an experimental fork. It is not supported by Tinkerforge and is not a st
   - WLAN under load with Bluetooth active.
 - Client-only NimBLE (no GATT server). Peer ATT requests now get the standard error response instead of silence; MTU stays 23.
 - The SoC is informational. It never starts, stops or authorizes charging, and Bluetooth errors never block AC charging.
+- The Tesla profile selector under *Vehicles* offers only profiles whose exact EV MAC has a Tesla OUI from the firmware table, or that already have a Tesla setup or key.
+  A Tesla with an unlisted OUI and no existing setup is not offered (details in German: `changes-from-upstream.md`, „Tesla-Fahrzeugauswahl").
 
 ## Observed once, cause unknown, not fixed
 
