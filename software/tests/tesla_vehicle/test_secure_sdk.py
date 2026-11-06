@@ -57,7 +57,7 @@ class SecureSDK(unittest.TestCase):
     def test_build_guard_consumes_verified_disposition(self):
         import runpy, types, sys
         from unittest.mock import patch, Mock
-        script=types.ModuleType('SCons.Script');setattr(script,'COMMAND_LINE_TARGETS',['tesla-review'])
+        script=types.ModuleType('SCons.Script');setattr(script,'COMMAND_LINE_TARGETS',[])
         fake_env=Mock();fake_env.subst.return_value=str(S);fake_env.GetProjectOption.return_value=[]
         fake_sdk=types.SimpleNamespace(CLASSIC_RELEASE_POLICY=sdk.CLASSIC_RELEASE_POLICY,NIMBLE_POLICY=sdk.NIMBLE_POLICY,validate_targets=sdk.validate_targets, verify_package=Mock())
         fake_spec=types.SimpleNamespace(loader=types.SimpleNamespace(exec_module=lambda module: None))
@@ -137,13 +137,14 @@ class SecureSDK(unittest.TestCase):
                         {'esp32/lib/libbt.a': 'changed'}):
             with self.assertRaises(ValueError): sdk.validate_files(expected, expected | changed)
 
-    def test_source_only_hook_rejects_device_and_image_targets(self):
-        for target in ('upload', 'uploadfs', 'erase', 'monitor', 'buildfs', 'firmware.bin', 'sign'):
+    def test_hook_allows_only_default_build_and_clean(self):
+        for target in ('upload', 'uploadfs', 'erase', 'monitor', 'buildfs', 'firmware.bin', 'sign', 'tesla-review'):
             with self.subTest(target=target), self.assertRaises(ValueError):
                 sdk.validate_targets([target])
-        sdk.validate_targets(['tesla-review'])
         with self.assertRaises(ValueError):
-            sdk.validate_targets([])
+            sdk.validate_targets(['clean', 'upload'])
+        sdk.validate_targets([])
+        sdk.validate_targets(['clean'])
 
 if __name__ == '__main__':
     unittest.main()

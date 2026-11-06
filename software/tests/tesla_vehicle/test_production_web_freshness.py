@@ -29,7 +29,7 @@ class FreshProductionWeb(unittest.TestCase):
         main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='main')
         assignment=next(n for n in main.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='build' for t in n.targets))
         expression=ast.Expression(assignment.value)
-        for targets,expected in [([],True),(['tesla-review'],True),(['compiledb'],False),(['clean'],False),(['size'],True)]:
+        for targets,expected in [([],True),(['compiledb'],False),(['clean'],False),(['size'],True)]:
             self.assertEqual(eval(compile(expression,'hook-build-classification','eval'),{'COMMAND_LINE_TARGETS':targets}),expected,targets)
 
     def test_real_generator_and_stale_manual_entrypoint(self):

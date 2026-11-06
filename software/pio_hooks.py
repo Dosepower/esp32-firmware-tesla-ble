@@ -1020,7 +1020,7 @@ def main():
         remove_all_generated_files()
         return
 
-    build = len(COMMAND_LINE_TARGETS) == 0 or any(x in COMMAND_LINE_TARGETS for x in ['upload', 'erase_upload', 'coredump', 'metrics', 'size', 'tesla-review'])
+    build = len(COMMAND_LINE_TARGETS) == 0 or any(x in COMMAND_LINE_TARGETS for x in ['upload', 'erase_upload', 'coredump', 'metrics', 'size'])
 
     if 'compiledb' in COMMAND_LINE_TARGETS:
         return

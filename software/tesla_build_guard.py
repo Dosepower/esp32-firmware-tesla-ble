@@ -57,9 +57,5 @@ def source_review(env, node):
     return node
 
 env.AddBuildMiddleware(source_review)
-# PlatformIO resolves custom dependencies immediately, before its default
-# program -> firmware rename. Pin a distinct, explicitly non-installable ELF.
-env.Replace(PROGNAME='tesla-source-review-NONINSTALLABLE')
-env.AddCustomTarget('tesla-review', '$BUILD_DIR/${PROGNAME}.elf', [],
-                    title='Non-installable WARP4 Tesla ELF',
-                    description='Compile/link only; bootloader/partition prerequisites, no app image, merge, upload, signing or provisioning.')
+# The default target uses the unchanged upstream post actions
+# (merge_firmware_hook.py): firmware ELF plus unsigned *_ota.bin/*_esptool.bin.

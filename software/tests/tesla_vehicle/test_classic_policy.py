@@ -16,7 +16,7 @@ class ClassicPolicy(unittest.TestCase):
   import runpy,types,sys,tempfile,os
   from unittest.mock import Mock,patch
   policy='tesla-psram-first-single-link-classic-release-v1'
-  script=types.ModuleType('SCons.Script');setattr(script,'COMMAND_LINE_TARGETS',['tesla-review'])
+  script=types.ModuleType('SCons.Script');setattr(script,'COMMAND_LINE_TARGETS',[])
   with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as td:
    root=Path(td);core=root/'core';(core/'cores/esp32').mkdir(parents=True)
    source=Path(os.environ['TESLA_CLASSIC_TEST_CORE'])/'cores/esp32'

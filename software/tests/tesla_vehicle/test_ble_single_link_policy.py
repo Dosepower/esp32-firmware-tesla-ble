@@ -30,7 +30,7 @@ class SingleLink(unittest.TestCase):
  def test_build_guard_passes_explicit_candidate_policy_to_verifier(self):
   import runpy,types,sys
   from unittest.mock import Mock,patch
-  script=types.ModuleType('SCons.Script');setattr(script,'COMMAND_LINE_TARGETS',['tesla-review'])
+  script=types.ModuleType('SCons.Script');setattr(script,'COMMAND_LINE_TARGETS',[])
   env=Mock();env.subst.return_value=str(S);env.GetProjectOption.return_value=[]
   fake=types.SimpleNamespace(CLASSIC_RELEASE_POLICY=sdk.CLASSIC_RELEASE_POLICY,NIMBLE_POLICY=sdk.NIMBLE_POLICY,validate_targets=sdk.validate_targets,verify_package=Mock(return_value={'disposition':'noninstallable-fallback-review'}))
   loader=types.SimpleNamespace(loader=types.SimpleNamespace(exec_module=lambda module:None))

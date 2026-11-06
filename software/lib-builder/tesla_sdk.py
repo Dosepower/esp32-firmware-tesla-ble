@@ -149,8 +149,12 @@ def profile_config(policy=STOCK_POLICY):
     return cfg
 
 def validate_targets(targets):
-    if list(targets) != ['tesla-review']:
-        raise ValueError('Source review only: use pio run -e warp4_tesla_ble -t tesla-review; no image/device targets')
+    # Only the upstream default build (compile/link + upstream post actions, which
+    # write the unsigned *_ota.bin) or clean. No upload/erase/monitor/filesystem/
+    # signing targets for this experimental, non-official build.
+    if list(targets) not in ([], ['clean']):
+        raise ValueError('Experimental Tesla BLE build: use `pio run -e warp4_tesla_ble_nimble_review` '
+                         '(or -t clean); upload/device/signing targets are not supported')
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
