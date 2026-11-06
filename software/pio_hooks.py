@@ -735,7 +735,49 @@ def preprocess_web(frontend_modules_under):
                     src_tfpp_path.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src_path, src_tfpp_path)
 
+        # Bind the selected module set, not git's tracked/ignored file list.
+        # build_web may also be called directly, outside main's regeneration.
+        pathlib.Path('src_tfpp/.tfpp-modules.json').write_text(json.dumps(sorted(frontend_modules_under)), encoding='utf-8')
+
+def verify_preprocessed_web():
+    """Compare actual bundler inputs with freshly evaluated production tfpp.
+
+    A digest of authored source alone cannot detect stale/manual src_tfpp.
+    Re-evaluate directives/includes and require the complete selected tree.
+    This is a guard, never a repair of generated files or embedded bytes.
+    """
+    with tfutil.ChangedDirectory('web'):
+        receipt = pathlib.Path('src_tfpp/.tfpp-modules.json')
+        try:
+            modules = json.loads(receipt.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as exc:
+            raise ValueError('STALE_PREPROCESSED_WEB: run the full production generation hook') from exc
+        if not isinstance(modules, list) or not all(isinstance(m, str) for m in modules):
+            raise ValueError('STALE_PREPROCESSED_WEB: invalid module receipt')
+        expected_paths = {receipt}
+        for root, dirs, files in os.walk('src', followlinks=True):
+            for name in files:
+                src_path = pathlib.Path(root) / name
+                if src_path.parts[:2] == ('src', 'modules') and src_path.parts[2] not in modules:
+                    continue
+                output = pathlib.Path('src_tfpp', *src_path.parts[1:])
+                expected_paths.add(output)
+                if src_path.suffix in ['.ts', '.tsx']:
+                    with src_path.open(encoding='utf-8') as f:
+                        expected = ''.join(tfpp_lines(src_path, f.readlines())).encode('utf-8')
+                    # Match text-mode output on Windows as well.
+                    if os.linesep != '\n':
+                        expected = expected.replace(b'\n', os.linesep.encode())
+                else:
+                    expected = src_path.read_bytes()
+                if not output.is_file() or output.read_bytes() != expected:
+                    raise ValueError(f'STALE_PREPROCESSED_WEB: {output} differs from production preprocessing of {src_path}')
+        actual_paths = {p for p in pathlib.Path('src_tfpp').rglob('*') if p.is_file()}
+        if actual_paths != expected_paths:
+            raise ValueError(f'STALE_PREPROCESSED_WEB: unexpected generated files {sorted(str(p) for p in actual_paths - expected_paths)}')
+
 def build_web(js_source_map, css_source_map, no_minify):
+    verify_preprocessed_web()
     with tfutil.ChangedDirectory(pathlib.Path('web', 'src_tfpp')):
         js_analyze = False
 
@@ -782,6 +824,9 @@ def build_web(js_source_map, css_source_map, no_minify):
             '--build',
             'tsconfig.json'
         ], shell=sys.platform == 'win32')
+        # tsc --build emits bookkeeping beside its config even with noEmit.
+        # Keep compiler outputs out of the pure preprocessed input tree.
+        pathlib.Path('tsconfig.tsbuildinfo').unlink(missing_ok=True)
 
         print('esbuild...')
         esbuild_args = npx_args + [
@@ -975,7 +1020,7 @@ def main():
         remove_all_generated_files()
         return
 
-    build = len(COMMAND_LINE_TARGETS) == 0 or any(x in COMMAND_LINE_TARGETS for x in ['upload', 'erase_upload', 'coredump', 'metrics', 'size'])
+    build = len(COMMAND_LINE_TARGETS) == 0 or any(x in COMMAND_LINE_TARGETS for x in ['upload', 'erase_upload', 'coredump', 'metrics', 'size', 'tesla-review'])
 
     if 'compiledb' in COMMAND_LINE_TARGETS:
         return
@@ -2153,6 +2198,7 @@ def main():
     util.log('Preprocessing web interface')
 
     preprocess_web([x.under for x in frontend_modules])
+    verify_preprocessed_web()
 
     # Check translation completeness
     util.log('Checking translation completeness')
@@ -2297,6 +2343,11 @@ def main():
 
     # FIXME: Scons runs this script using exec(), resulting in __file__ being not available
     #index_html_src_paths.append(__file__)
+    # The generator and the exact tree esbuild resolves are cache inputs too.
+    index_html_src_paths.append('pio_hooks.py')
+    for root, dirs, files in sorted(os.walk('web/src_tfpp', followlinks=True)):
+        for filename in sorted(files):
+            index_html_src_paths.append(os.path.join(root, filename))
 
     index_html_needs_update, index_html_reason, index_html_digest = util.check_digest(index_html_src_paths, index_html_src_datas, 'src', 'index_html', env=env)
 
