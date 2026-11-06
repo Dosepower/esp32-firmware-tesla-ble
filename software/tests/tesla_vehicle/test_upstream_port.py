@@ -18,8 +18,11 @@ class UpstreamPort(unittest.TestCase):
         self.assertIn('-fstack-usage', e['build_flags'])
         self.assertEqual(e['custom_build_cache_limit'], '-1')
         self.assertNotIn('bench', e['extra_scripts'])
-        self.assertNotIn('merge_firmware', e['extra_scripts'])
-        self.assertIn('pre:pio_hooks.py', e['extra_scripts'])
+        # Upstream post actions (merge_firmware_hook.py -> *_ota.bin) are inherited unchanged.
+        self.assertEqual(e['extra_scripts'].split(), ['pre:tesla_build_guard.py', '${base.extra_scripts}'])
+        base = configparser.ConfigParser(interpolation=None)
+        base.read(S / 'platformio.ini')
+        self.assertIn('post:merge_firmware_hook.py', base['base']['extra_scripts'])
         self.assertIn('-DTESLA_BLE_MANUAL_VEHICLE_UI=1', e['build_flags'])
         self.assertNotIn('bench', (S / 'warp4_tesla_ble.ini').read_text().lower())
 
