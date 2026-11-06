@@ -37,14 +37,21 @@ class ClientOnlyAttRequests(unittest.TestCase):
         cls.entry = policy['files'][NAME]
         cls.td = tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR'))
         t = Path(cls.td.name)
-        pristine = t / 'pristine' / NAME
+        patch = str(S / 'lib-builder/nimble-init-v2/sdk.patch')
+        # tesla_sdk.py prepare applies sdk.patch in place, so the SDK tree may hold either the
+        # pinned pristine file or the exact patched file. Derive both from it via the policy hashes.
+        pristine_root = t / 'pristine'
+        pristine = pristine_root / NAME
         pristine.parent.mkdir(parents=True)
         shutil.copy2(IDF / NAME, pristine)
+        if sha(pristine) == cls.entry['after_sha256']:
+            subprocess.run(['git', 'apply', '-R', '--include=' + NAME, patch], cwd=pristine_root, check=True)
+        assert sha(pristine) == cls.entry['before_sha256'], 'SDK ble_att.c is neither pinned pristine nor policy-patched'
         patched_root = t / 'patched'
         (patched_root / NAME).parent.mkdir(parents=True)
-        shutil.copy2(IDF / NAME, patched_root / NAME)
-        subprocess.run(['git', 'apply', '--include=' + NAME, str(S / 'lib-builder/nimble-init-v2/sdk.patch')],
-                       cwd=patched_root, check=True)
+        shutil.copy2(pristine, patched_root / NAME)
+        subprocess.run(['git', 'apply', '--include=' + NAME, patch], cwd=patched_root, check=True)
+        assert sha(patched_root / NAME) == cls.entry['after_sha256']
         cls.sources = {'pristine': pristine, 'patched': patched_root / NAME}
         inc = [HOST / 'nimble_shim', BUILDER / 'build/config', N / 'nimble/nimble/host/src', N / 'nimble/nimble/host/include',
                N / 'nimble/nimble/include', N / 'nimble/porting/nimble/include', N / 'port/include',
