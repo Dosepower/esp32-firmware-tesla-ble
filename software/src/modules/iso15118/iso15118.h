@@ -100,6 +100,10 @@ public:
                config.get("charge_via_iso15118")->asBool();
     }
 
+    // Tesla SoC comes from BLE (tesla_vehicle); a Tesla never enters PLC SoC/V2G,
+    // even with the testing override. Only Tesla: other vehicles keep upstream policy.
+    bool is_tesla_ev() const { return common.get_evcc_vendor() == EVCCVendor::Tesla; }
+
     // Keep vehicle exclusions here so the experimental override bypasses all of them.
     bool is_soc_compatible() const {
 #if OPTIONS_ISO15118_ENABLE_TESTING_OPTIONS()
@@ -119,10 +123,18 @@ public:
                !config.get("charge_via_iso15118")->asBool();
     }
 
+    // MAC observation is independent of authorization. A Tesla needs the IEC
+    // fallback even when autocharge is disabled. An explicit ISO charging
+    // setting must not re-enable its PLC SoC path.
+    bool is_slac_only() const {
+        return is_tesla_ev() || is_autocharge_only();
+    }
+
     // Returns true if read_soc is enabled but charge_via_iso15118 is not.
     // In this mode, we read the SoC once via V2G and then switch to IEC 61851 temporary mode.
     bool is_read_soc_only() const {
         return config.get("read_soc")->asBool() &&
+               !is_tesla_ev() &&
                !config.get("charge_via_iso15118")->asBool();
     }
 
