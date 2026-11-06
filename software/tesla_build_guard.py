@@ -41,7 +41,11 @@ if policy in (sdk.CLASSIC_RELEASE_POLICY, sdk.NIMBLE_POLICY):
 
 # A verified SDK alone does not prove LittleFS close/error semantics. Rerun
 # native acceptance against this build's sources; never reuse old attestations.
-subprocess.run([sys.executable, str(S/'tools/tesla_vfs_acceptance.py')], check=True)
+# Its host harness needs ArduinoJson: use this environment's own installed
+# lib_deps (a fresh checkout has no .pio/libdeps/warp4 from earlier builds).
+acceptance_env = dict(os.environ)
+acceptance_env.setdefault('TESLA_HOST_ARDUINOJSON_SOURCE', env.subst('$PROJECT_LIBDEPS_DIR/$PIOENV/ArduinoJson'))
+subprocess.run([sys.executable, str(S/'tools/tesla_vfs_acceptance.py')], env=acceptance_env, check=True)
 env.Append(CPPDEFINES=[('WARP_BLUETOOTH_LITTLEFS_BINDING', '0x57415234')])
 flags = ' '.join(env.GetProjectOption('build_flags', []))
 for token in ('BENCH', 'CANONICAL', 'IRAM_DIAGNOSTICS', '--wrap=', 'RADIO_SPIKE'):
