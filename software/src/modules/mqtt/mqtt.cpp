@@ -1003,7 +1003,13 @@ void Mqtt::register_events()
     // Always allocate state_last_send — needed by pushStateUpdate/wantsStateUpdate
     // which are called unconditionally via the API backend.
     const size_t state_count = api.states.size();
-    this->state_last_send = perm_new_array<micros_t>(state_count, IRAM);
+    // Keep upstream IRAM placement when available. With Bluetooth, that
+    // permanent arena can already be full; use PSRAM, then DRAM, like
+    // ConfObject schemas instead of writing through a null pointer.
+    this->state_last_send = perm_new_array_prefer<micros_t>(state_count, IRAM, PSRAM, DRAM);
+    if (this->state_last_send == nullptr && state_count != 0) {
+        esp_system_abort("MQTT state timestamps allocation failed");
+    }
     memset(this->state_last_send, 0, state_count * sizeof(micros_t));
 
     // Always register the network callback. When MQTT is initially disabled,
