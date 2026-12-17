@@ -45,7 +45,11 @@ parts = ['#include "littlefs_close_support.h"\n', lines(api,23,99), lines(privat
 parts += ['static vfs_entry_t *s_vfs[VFS_MAX_COUNT];\nstatic fd_table_t s_fd_table[MAX_FDS];\nstatic _lock_t s_fd_table_lock;\n']
 for name in ['esp_littlefs_calloc','esp_littlefs_free_fds','lfs_errno_remap','sem_take','sem_give','esp_littlefs_allocate_fd','esp_littlefs_free_fd','esp_littlefs_get_updated_time','vfs_littlefs_close']:
     parts.append(definition(backend,name))
-parts.append(lines(vfs,861,870))
+# Extract the exact dispatch macro, independent of SDK source line shifts.
+match = re.search(r'(?m)^#define CHECK_AND_CALL\((?:[^\n]*\\\n)+[^\n]+', vfs.read_text())
+if match is None or 'pvfs->vfs->func' not in match.group():
+    raise RuntimeError('No matching production CHECK_AND_CALL macro')
+parts.append(match.group() + '\n')
 for name in ['get_vfs_for_index','fd_valid','get_vfs_for_fd','get_local_fd','esp_vfs_close']:
     parts.append(definition(vfs,name))
 parts += ['#include "littlefs_close_device.inc"\n']
