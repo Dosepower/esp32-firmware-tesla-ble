@@ -32,7 +32,7 @@ PINS = {
     'builder/components/arduino': ('https://github.com/Tinkerforge/arduino-esp32.git', '5f6f220efebe6990ed2cadae9338512621c645b4'),
 }
 IDF_BRANCH = 'release/v5.5'
-# Annotated tag object and peeled commit (GitHub API); HEAD is its merge into release/v5.5.
+# Annotated tag object and peeled commit (GitHub API).
 IDF_RELEASE_TAG = ('v5.5.6', '28871d80f730e6976c9bdc9c4cbff1c916e905a9', '880a203ae603d08a94d06aa01e0d6761958e5e9e')
 IDF_VERSION = (5, 5, 6)
 # Managed component versions recorded in the official versions.txt.
@@ -294,7 +294,8 @@ def verify_package(package, policy=STOCK_POLICY):
     import sys
     sys.path.insert(0, str(S))
     from installer_sdk_verify import verify_config_header
-    verify_config_header(cfg, (package / 'esp32/qio_qspi/include/sdkconfig.h').read_text())
+    verify_config_header(cfg, (package / 'esp32/qio_qspi/include/sdkconfig.h').read_text(),
+                         idf_commit=PINS['esp-idf-secure'][1])
     return manifest | {'disposition': 'noninstallable-fallback-review'}
 
 def unresolved_revisions():

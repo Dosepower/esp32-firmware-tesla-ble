@@ -19,11 +19,12 @@ export const format_timespan_ms=ms=>String(ms);export const toLocaleFixed=(n,d)=
 export const async_modal_ref={current:{show:async o=>{f.modals.push(o);return f.show();}}};
 export class ConfigComponent{constructor(t,e,u,x){this.state={...structuredClone(f.values[t]??{}),...x};this.dirty=false;addApiEventListener(t,()=>this.setState(structuredClone(f.values[t])));}setState(v){Object.assign(this.state,v);}isDirty(){return this.dirty;}setDirty=(v)=>{this.dirty=v;};set(){return()=>{};}toggle(){return()=>{};}}
 export const Button='Button',Alert='Alert',Bluetooth='Bluetooth',BatteryCharging='BatteryCharging',FormRow='FormRow',FormSeparator='FormSeparator',InputNumber='InputNumber',InputSelect='InputSelect',InputText='InputText',NavbarItem='NavbarItem',Switch='Switch',Table='Table',InputFloat='InputFloat',InputTextPatterned='InputTextPatterned',StatusSection='StatusSection',DiscoveryResultItem='DiscoveryResultItem',DiscoveryResultGroup='DiscoveryResultGroup',Plus='Plus',ConfigForm='ConfigForm',PageHeader='PageHeader';
-export const SubPage=Object.assign(()=>{},{Status:'Status',Config:'Config'});export const get_charge_manager_auth_info=async()=>[];`;
+export const SubPage=Object.assign(()=>{},{Status:'Status',Config:'Config'});export const get_charge_manager_auth_info=async()=>[];
+export const auth_info={peek:()=>[]}; export const timestamp_sec_to_date=()=>null;`;
 const tree=process.env.TESLA_WEB_SOURCE_TREE??'src_tfpp';
 assert(['src','src_tfpp'].includes(tree));
 const compiled=await build({stdin:{contents:`export * from "./web/${tree}/modules/tesla_vehicle/main.tsx";export {Ev} from "./web/${tree}/modules/ev/main.tsx";`,resolveDir:fileURLToPath(root),loader:'tsx'},metafile:true,bundle:true,write:false,platform:'node',format:'cjs',plugins:[{name:'boundary',setup(b){
- b.onResolve({filter:/^(\.\.\/\.\.\/ts\/|react-bootstrap$|react-feather$|\.\.\/users\/main$)/},a=>({path:a.path,namespace:'boundary'}));
+ b.onResolve({filter:/^(\.\.\/\.\.\/ts\/|react-bootstrap$|react-feather$|\.\.\/(users|charge_manager)\/main$)/},a=>({path:a.path,namespace:'boundary'}));
  b.onLoad({filter:/.*/,namespace:'boundary'},()=>({contents:mock,loader:'js'}));
 }}]});
 assert(Object.keys(compiled.metafile.inputs).some(p=>p.endsWith(`web/${tree}/modules/tesla_vehicle/guided_vehicle.tsx`)),'Production entrypoint must resolve the final guided component');
