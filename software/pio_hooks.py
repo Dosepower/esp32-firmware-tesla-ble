@@ -925,10 +925,12 @@ def clear_generated_files_index():
     except FileNotFoundError:
         pass
 
+GENERATED_DIR_GLOBS = ['src/generated/*', 'src/modules/*/generated/*', 'web/src/generated/*', 'web/src/modules/*/generated/*']
+
 def remove_all_generated_files():
     generated_files = get_generated_files_index()
 
-    for generated_file in sorted(list(generated_files.keys()) + glob.glob('src/modules/*/generated/*') + glob.glob('web/src/modules/*/generated/*')):
+    for generated_file in sorted(list(generated_files.keys()) + [x for pattern in GENERATED_DIR_GLOBS for x in glob.glob(pattern)]):
         if os.path.split(generated_file)[-1] == '__pycache__':
             continue
 
@@ -942,7 +944,7 @@ def remove_all_generated_files():
 def remove_stale_generated_files():
     generated_files = get_generated_files_index()
 
-    for generated_file in sorted(glob.glob('src/modules/*/generated/*') + glob.glob('web/src/modules/*/generated/*')):
+    for generated_file in sorted([x for pattern in GENERATED_DIR_GLOBS for x in glob.glob(pattern)]):
         generated_file = generated_file.replace('\\', '/')
 
         if os.path.split(generated_file)[-1] == '__pycache__':
@@ -972,9 +974,9 @@ def check_generated_files():
             print(f'Warning: Previously generated file {generated_file} was modified', file=sys.stderr)
 
 def handle_build_cache():
-    workspace_dir = env.subst('$PROJECT_WORKSPACE_DIR')
-    build_cache_dir = os.path.join(workspace_dir, 'build_cache')
-    build_cache_limit = env.GetProjectOption("custom_build_cache_limit", None)  # < 0: disable, = 0: unlimited, > 0: drop when over this limit in byte, default: 1 GiB
+    workspace_dir = pathlib.Path(env.subst('$PROJECT_WORKSPACE_DIR'))
+    build_cache_dir = workspace_dir / 'build_cache'
+    build_cache_limit = env.GetProjectOption("custom_build_cache_limit", None)  # < 0: disable, = 0: unlimited, > 0: drop least recently used entries when over this limit in byte, default: 1 GiB
 
     if build_cache_limit == None:
         build_cache_limit = 1024 * 1024 * 1024
@@ -990,30 +992,61 @@ def handle_build_cache():
             pass
     elif build_cache_limit > 0:
         build_cache_size = 0
+        build_cache_entries = []  # (mtime, size, path)
 
         try:
-            for root, dirs, files in os.walk(build_cache_dir):
-                for name in dirs + files:
-                    build_cache_size += os.path.getsize(os.path.join(root, name))
+            build_cache_subdirs = [x for x in build_cache_dir.iterdir() if x.is_dir()]
         except FileNotFoundError:
-            pass
+            build_cache_subdirs = []
 
-        print(f'Build cache is {int(build_cache_size / build_cache_limit * 100)}% in use')
+        for build_cache_subdir in build_cache_subdirs:
+            for root, dirs, files in build_cache_subdir.walk():
+                for name in files:
+                    path = root / name
 
-        if build_cache_size > build_cache_limit:
-            print('Dropping build cache')
+                    try:
+                        st = path.lstat()
+                    except FileNotFoundError:
+                        continue
 
-            try:
-                shutil.rmtree(build_cache_dir)
-            except FileNotFoundError:
-                pass
+                    build_cache_size += st.st_size
+
+                    # SCons updates the mtime of a cache entry on every cache hit, so the mtime is the last time the entry was used
+                    build_cache_entries.append((st.st_mtime, st.st_size, path))
+
+        def format_size(size):
+            return f'{int(size / build_cache_limit * 100)}% ({size / 1024 / 1024:.1f} MiB)'
+
+        if build_cache_limit > build_cache_size:
+            print(f'Build cache is {format_size(build_cache_size)} in use')
+        else:
+            build_cache_target = build_cache_limit * 0.9
+            build_cache_size_before = build_cache_size
+            build_cache_size_after = build_cache_size
+
+            for _, size, path in sorted(build_cache_entries, key=lambda x: x[0]):
+                if build_cache_size_after <= build_cache_target:
+                    break
+
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    print(f'Warning: Could not remove build cache entry {path}: {e}', file=sys.stderr)
+                    continue
+
+                build_cache_size_after -= size
+
+            print(f'Build cache was {format_size(build_cache_size_before)} in use before, now is {format_size(build_cache_size_after)} in use')
 
     else:
         print('Build cache is unlimited')
 
     if build_cache_limit >= 0:
-        os.makedirs(build_cache_dir, exist_ok=True)
-        env.CacheDir(build_cache_dir)
+        build_cache_dir.mkdir(parents=True, exist_ok=True)
+        env.CacheDir(str(build_cache_dir))
+
 
 def main():
     if env.IsCleanTarget():
@@ -1180,6 +1213,7 @@ def main():
     dirty_suffix = ""
     git_url = subprocess.run(["git", "config", "--get", "remote.origin.url"], check=True, capture_output=True).stdout.decode("utf-8").strip()
     git_commit_id = subprocess.run(["git", "rev-parse", "--short=15", "HEAD"], check=True, capture_output=True).stdout.decode("utf-8").strip()
+    git_commit_id_full = subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True).stdout.decode("utf-8").strip()
     branch_name = subprocess.run(["git", "branch", "--show-current"], check=True, capture_output=True).stdout.decode("utf-8").strip()
 
     if is_dirty or not is_release:
@@ -1261,14 +1295,16 @@ def main():
         build_flags.append('-DDEFAULT_WIFI_STA_PASSPHRASE="\\"{0}\\""'.format(custom_wifi['sta_passphrase']))
 
     if 'debug_fs_enable' in custom_wifi:
-        # Force not for distribution if file system access is enabled.
-        # This is too dangerous to distribute, as one can access for example stored wifi passphrases
-        # via /debug/fs/config/wifi_sta_config
-        not_for_distribution = True
         build_flags.append('-DDEBUG_FS_ENABLE="\\"{0}\\""'.format(custom_wifi['debug_fs_enable']))
 
     if 'w_error' in custom_wifi and custom_wifi['w_error']:
         build_flags.append('-Werror')
+
+    if any('-DDEBUG_FS_ENABLE' in f for f in build_flags):
+        # Force not for distribution if file system access is enabled.
+        # This is too dangerous to distribute, as one can access for example stored wifi passphrases
+        # via /debug/fs/config/wifi_sta_config
+        not_for_distribution = True
 
     env.Replace(BUILD_FLAGS=build_flags)
 
@@ -1294,7 +1330,6 @@ def main():
     build_lines.append('#define BUILD_VERSION_BETA {}'.format(version[3]))
     build_lines.append('#define BUILD_VERSION_STRING "{}.{}.{}"'.format(*version))
     build_lines.append('#define BUILD_MONITOR_SPEED {}'.format(monitor_speed))
-    build_lines.append('#define BUILD_IS_SIGNED() {}'.format("1" if len(signature_preset) > 0 else "0"))
     build_lines.append('uint32_t build_timestamp();')
     build_lines.append('const char *build_timestamp_hex_str();')
     build_lines.append('const char *build_version_full_str();')
@@ -1533,14 +1568,7 @@ def main():
 
         all_backend_modules_upper.append(existing_backend_module.upper())
 
-    identifier_backlist = ["system"]
-
-    tfutil.specialize_template("modules.cpp.template", os.path.join("src", "modules.cpp"), {
-        '{{{imodule_extern_decls}}}': '\n'.join([f'extern IModule *const {x.under}_imodule;' for x in backend_modules]),
-        '{{{imodules_count}}}': str(len(backend_modules)),
-        '{{{imodules_array}}}': '\n    '.join([f'{{&{x.under}_imodule, "{x.camel}"}},' for x in backend_modules]),
-        '{{{module_init_config}}}': ',\n        '.join(f'{{"{x.under}", Config::Bool({x.under}_imodule->initialized)}}' for x in backend_modules if not x.under.startswith("hidden_")),
-    })
+    identifier_blacklist = ["system"]
 
     util.log("Generating module_dependencies.h from module.ini", flush=True)
 
@@ -1569,26 +1597,33 @@ def main():
 
                 instance_name = config['Common'].get('InstanceName', instance_name)
 
-        if instance_name in identifier_backlist:
+        if instance_name in identifier_blacklist:
             instance_name += '_'
 
         backend_module_instance_names[backend_module.space] = instance_name
 
         module_cpp  = f'// WARNING: This file is generated from "{info_path}" by pio_hooks.py\n\n'
+        module_cpp += '#include <new>\n'
+        module_cpp += '#include <type_traits>\n'
+        module_cpp += '#include <utility>\n\n'
         module_cpp += f'#include "../{backend_module.under}.h"\n\n'
-        module_cpp += f'{backend_module.camel} {instance_name};\n\n'
-        module_cpp += '// Enforce that all back-end modules implement the IModule interface. If you receive\n'
-        module_cpp += "// an error like \"cannot convert 'MyModule*' to 'IModule*' in initialization\", you\n"
-        module_cpp += '// have to add the IModule interface to your back-end module\'s class declaration:\n'
+        module_cpp += 'template <class T> class no_destroy {\n'
+        module_cpp += '  alignas(T) std::byte data[sizeof(T)];\n'
+        module_cpp += 'public:\n'
+        module_cpp += '  no_destroy() { new (data) T(); }\n'
+        module_cpp += '};\n\n'
+        module_cpp += f'no_destroy<{backend_module.camel}> {instance_name};\n'
+        module_cpp += f'static_assert(sizeof({backend_module.camel}) == sizeof({instance_name}));\n\n'
+        module_cpp += '// Enforce that all back-end modules implement the IModule interface.\n'
+        module_cpp += '// If the static assertion below fails, you have to add the IModule\n'
+        module_cpp += '// interface to your back-end module\'s class declaration:\n'
         module_cpp += '//\n'
         module_cpp += '// class MyModule final : public IModule\n'
         module_cpp += '// {\n'
         module_cpp += '//     // content here\n'
         module_cpp += '// }\n'
-
-        # To get global constants that are usable in other compilation units, they must be
-        # declared extern. Otherwise, they will be optimized away before reaching the linker.
-        module_cpp += f'extern IModule *const {backend_module.under}_imodule = &{instance_name};\n'
+        module_cpp += f'static_assert(std::is_base_of_v<IModule, {backend_module.camel}>);\n'
+        module_cpp += f'static_assert(std::is_final_v<{backend_module.camel}>);\n'
 
         util.write_generated_file(os.path.join(mod_path, 'generated', 'module.cpp'), module_cpp)
 
@@ -1600,6 +1635,13 @@ def main():
         generate_backend_module_dependencies_header(info_path, header_path_prefix, backend_module, backend_modules, all_backend_modules_upper, backend_module_instance_names)
 
     generate_backend_module_dependencies_header('src/main_dependencies.ini', 'src/main_', None, backend_modules, all_backend_modules_upper, backend_module_instance_names)
+
+    tfutil.specialize_template("modules.cpp.template", os.path.join("src", "modules.cpp"), {
+        '{{{imodule_extern_decls}}}': '\n'.join([f'extern IModule {backend_module_instance_names[x.space]};' for x in backend_modules]),
+        '{{{imodules_count}}}': str(len(backend_modules)),
+        '{{{imodules_array}}}': '\n    '.join([f'{{&{backend_module_instance_names[x.space]}, "{x.camel}"}},' for x in backend_modules]),
+        '{{{module_init_config}}}': ',\n        '.join(f'{{"{x.under}", Config::Bool({backend_module_instance_names[x.space]}.initialized)}}' for x in backend_modules if not x.under.startswith("hidden_")),
+    })
 
     # Generate options
     options_value = {}
@@ -1673,6 +1715,9 @@ def main():
 
     options_value['product_id_is_warp_any'] = '1' if product_id in ['warp', 'warp2', 'warp3', 'warp4'] else '0'
     options_origin['product_id_is_warp_any'] = 'pio_hooks.py'
+
+    options_value['build_is_signed'] = '1' if len(signature_preset) > 0 else '0'
+    options_origin['build_is_signed'] = 'pio_hooks.py'
 
     assert 'manufacturer_upper' not in options_value
 
@@ -1827,7 +1872,12 @@ def main():
         'firmware_info_product_id': firmware_info_product_id,
         'firmware_info_product_name': firmware_info_product_name,
         'version': version,
+        'version_full_str': version_full_str,
         'build_timestamp': build_timestamp,
+        'pio_env': env['PIOENV'],
+        'git_url': git_url,
+        'git_commit': git_commit_id_full,
+        'git_dirty': is_dirty,
     }, separators=(',', ':'))
 
     with open(os.path.join(env.subst('$BUILD_DIR'), 'metadata.json'), 'w', encoding='utf-8') as f:
@@ -2134,23 +2184,28 @@ def main():
                     print('    "{}",'.format(dicts[lang].inserted(x)))
 
     # Generate enums
+    def generate_enums(directory, backend_module):
+        for filename in os.listdir(directory):
+            if not filename.endswith(".enum"):
+                continue
+
+            try:
+                enum_name, enum_type, enum_values, enum_comments = util.parse_enum_spec(os.path.join(directory, filename))
+            except Exception as e:
+                print(f'Error: {e}')
+                sys.exit(1)
+
+            util.generate_enum(filename, backend_module, enum_name, enum_type, enum_values, ''.join(enum_comments))
+
+    generate_enums('src', None)
+
     for backend_module in backend_modules:
         mod_path = os.path.join('src', 'modules', backend_module.under)
 
         if not os.path.exists(mod_path) or not os.path.isdir(mod_path):
             print("Backend module {} not found.".format(backend_module.space))
         else:
-            for filename in os.listdir(mod_path):
-                if not filename.endswith(".enum"):
-                    continue
-
-                try:
-                    enum_name, enum_type, enum_values, enum_comments = util.parse_enum_spec(os.path.join(mod_path, filename))
-                except Exception as e:
-                    print(f'Error: {e}')
-                    sys.exit(1)
-
-                util.generate_enum(filename, backend_module, enum_name, enum_type, enum_values, ''.join(enum_comments))
+            generate_enums(mod_path, backend_module)
 
     # Generate unions
     for backend_module in backend_modules:

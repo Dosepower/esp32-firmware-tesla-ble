@@ -215,7 +215,7 @@ void ChargeTracker::pre_setup()
         {"evse_uptime_start", Config::Uint32(0)},
         {"timestamp_minutes", Config::Uint32(0)},
         {"authorization_type", Config::Enum<CMAuthType>(CMAuthType::None)},
-        {"authorization_info", Config{Config::ConfVariant()}},
+        {"authorization_info", *Config::Null()},
         {"charger_name", Config::Str("", 0, 32)}
     });
 
@@ -336,6 +336,7 @@ bool ChargeTracker::repair_last(float meter_start, const char *directory)
             r_file.seek(r_file.size() - sizeof(Charge));
             r_file.write(reinterpret_cast<uint8_t *>(&charges[1]), sizeof(Charge));
             logger.printfln("Repaired previous broken charge.");
+            repaired = true;
         }
     }
 
@@ -405,6 +406,12 @@ bool ChargeTracker::startCharge(uint32_t timestamp_minutes, float meter_start, u
 
     logger.printfln("Tracked start of charge for local charger.");
 
+    setCurrentCharge(timestamp_minutes, meter_start, user_id, evse_uptime, auth_method, auth_info);
+    return true;
+}
+
+void ChargeTracker::setCurrentCharge(uint32_t timestamp_minutes, float meter_start, uint8_t user_id, uint32_t evse_uptime, CMAuthType auth_method, const Config::ConfVariant &auth_info)
+{
     current_charge.get("user_id")->updateInt(user_id);
     current_charge.get("meter_start")->updateFloat(meter_start);
     current_charge.get("evse_uptime_start")->updateUint(evse_uptime);
@@ -412,8 +419,7 @@ bool ChargeTracker::startCharge(uint32_t timestamp_minutes, float meter_start, u
     current_charge.get("authorization_type")->updateEnum(auth_method);
     current_charge.get("authorization_info")->value = auth_info;
     current_charge.get("authorization_info")->value.updated = 0xFF;
-    current_charge.get("charger_name")->updateString(get_charger_display_name_from_host(directory));
-    return true;
+    current_charge.get("charger_name")->updateString(get_charger_display_name_from_host(nullptr));
 }
 
 void ChargeTracker::endCharge(uint32_t charge_duration_seconds, float meter_end, const char *directory)
@@ -463,7 +469,7 @@ void ChargeTracker::endCharge(uint32_t charge_duration_seconds, float meter_end,
     current_charge.get("evse_uptime_start")->updateUint(0);
     current_charge.get("timestamp_minutes")->updateUint(0);
     current_charge.get("authorization_type")->updateUint(0);
-    current_charge.get("authorization_info")->value = Config::ConfVariant{};
+    current_charge.get("authorization_info")->value = Config::Null()->value;
 
     ++this->total_charge_log_entries;
     state.get("tracked_charges")->updateUint(this->total_charge_log_entries);
@@ -1423,7 +1429,7 @@ bool GenerationParams::init() {
         }
 
         {
-            const auto &c = api.getState("users/config")->get("users");
+            const auto c = api.getState("users/config")->get("users");
             for (const auto &cfg : c) {
                 auto user_id = cfg.get("id")->asUint();
                 auto length = cfg.get("display_name")->asString().length();
@@ -1489,7 +1495,7 @@ bool GenerationParams::init() {
         }
 
         {
-            const auto &c = api.getState("charge_manager/config")->get("chargers");
+            const auto c = api.getState("charge_manager/config")->get("chargers");
             for (const auto &cfg : c) {
                 auto uid = cfg.get("uid")->asUint();
                 auto length = cfg.get("name")->asString().length();
@@ -1970,86 +1976,34 @@ void ChargeTracker::register_urls()
 
     if (config.get("remote_upload_configs")->count() > 0) {
         monthly_upload_task_id = task_scheduler.scheduleWithFixedDelay([this]() {
-            // In case someone deletes all remote upload configs without restarting, we also stop trying to send.
-            if (config.get("remote_upload_configs")->count() == 0) {
-                if (monthly_upload_user_idx >= 0) {
-                    finish_monthly_upload();
+            if (monthly_upload_next_config_idx >= 0) {
+                ChargeLogSendState send_state = charge_log_send_ctx.state;
+                if (send_state == ChargeLogSendState::Error) {
+                    logger.printfln("Monthly charge log upload failed with error code %u (%s)",
+                                    static_cast<uint8_t>(charge_log_send_ctx.error_code),
+                                    get_charge_log_send_error_name(charge_log_send_ctx.error_code));
+                } else if (send_state != ChargeLogSendState::Done) {
+                    if (!deadline_elapsed(monthly_upload_deadline)) {
+                        return;
+                    }
+                    logger.printfln("Monthly charge log upload timed out after 5 minutes. Check the remote access connection stability.");
                 }
+                start_next_monthly_upload();
+                return;
+            }
+
+            if (config.get("remote_upload_configs")->count() == 0) {
                 task_scheduler.cancel(task_scheduler.currentTaskId());
                 return;
             }
 
-            // If a monthly upload is in progress, check the state machine.
-            if (monthly_upload_user_idx >= 0) {
-                ChargeLogSendState send_state = charge_log_send_ctx.state;
-
-                if (send_state == ChargeLogSendState::Done) {
-                    // Update last_upload_timestamp_min for successfully uploaded user
-                    config.get("remote_upload_configs")->get(static_cast<uint8_t>(monthly_upload_user_idx))
-                        ->get("last_upload_timestamp_min")->updateUint(rtc.timestamp_minutes());
-                    API::writeConfig("charge_tracker/config", &config);
-                    logger.printfln("Monthly charge log upload for user %d completed successfully", monthly_upload_user_idx);
-
-                    // Advance to next user
-                    monthly_upload_user_idx++;
-                    while (monthly_upload_user_idx < monthly_upload_config_count) {
-                        if (try_start_monthly_upload_for_user(monthly_upload_user_idx)) {
-                            return;
-                        }
-                        monthly_upload_user_idx++;
-                    }
-                    finish_monthly_upload();
-                    return;
-                }
-
-                if (send_state == ChargeLogSendState::Error) {
-                    logger.printfln("Monthly charge log upload for user %d failed with error code %u (%s)",
-                                    monthly_upload_user_idx,
-                                    static_cast<uint8_t>(charge_log_send_ctx.error_code),
-                                    get_charge_log_send_error_name(charge_log_send_ctx.error_code));
-
-                    // Advance to next user
-                    monthly_upload_user_idx++;
-                    while (monthly_upload_user_idx < monthly_upload_config_count) {
-                        if (try_start_monthly_upload_for_user(monthly_upload_user_idx)) {
-                            return;
-                        }
-                        monthly_upload_user_idx++;
-                    }
-                    finish_monthly_upload();
-                    return;
-                }
-
-                // Check timeout (5 minutes per user)
-                if (deadline_elapsed(monthly_upload_deadline)) {
-                    logger.printfln("Monthly charge log upload for user %d timed out after 5 minutes. Check the remote access connection stability.", monthly_upload_user_idx);
-
-                    // Advance to next user
-                    monthly_upload_user_idx++;
-                    while (monthly_upload_user_idx < monthly_upload_config_count) {
-                        if (try_start_monthly_upload_for_user(monthly_upload_user_idx)) {
-                            return;
-                        }
-                        monthly_upload_user_idx++;
-                    }
-                    finish_monthly_upload();
-                    return;
-                }
-
-                // Still in progress, will check again on next tick
-                return;
-            }
-
             // No upload in progress - check if we should start one.
-
-            // Only send when no charge is in progress. This avoids not sending a charge that started at the end of the last month.
-            if (this->currentlyCharging()) {
-                return;
-            }
+            task_scheduler.updateCurrentTaskDelay(4_h);
 
             timeval tv;
             bool is_synced = rtc.clock_synced(&tv);
             if (!is_synced) {
+                task_scheduler.updateCurrentTaskDelay(10_s);
                 return;
             }
 
@@ -2065,14 +2019,6 @@ void ChargeTracker::register_urls()
             if (!wants_send(tv.tv_sec / 60, earliest_send)) {
                 return;
             }
-
-            // Acquire generation lock
-            auto lock = ChargeLogGenerationLockHelper::try_lock(GenerationState::RemoteSend);
-            if (lock == nullptr) {
-                logger.printfln("Could not acquire charge log generation lock for remote upload. Another charge log generation (PDF/CSV download or upload) is already in progress.");
-                return;
-            }
-            pending_generation_lock = std::move(lock);
 
             // Compute last month timestamps
             tm last_month_start;
@@ -2099,26 +2045,48 @@ void ChargeTracker::register_urls()
 
             monthly_upload_start_timestamp_min = static_cast<uint32_t>(mktime(&last_month_start)) / 60;
             monthly_upload_end_timestamp_min = static_cast<uint32_t>(mktime(&last_month_end)) / 60;
-            monthly_upload_config_count = config.get("remote_upload_configs")->count();
 
-            // Switch to fast polling while upload is in progress
-            task_scheduler.updateDelay(monthly_upload_task_id, 1_s);
-
-            // Find first user that needs upload
-            monthly_upload_user_idx = 0;
-            while (monthly_upload_user_idx < monthly_upload_config_count) {
-                if (try_start_monthly_upload_for_user(monthly_upload_user_idx)) {
-                    return;
-                }
-                monthly_upload_user_idx++;
+            ChargeStart cs;
+            // Only send when no charge is in progress that was started in the last month.
+            if (this->currentlyCharging(nullptr, &cs) && cs.timestamp_minutes != 0 && cs.timestamp_minutes < monthly_upload_end_timestamp_min) {
+                task_scheduler.updateCurrentTaskDelay(10_s);
+                return;
             }
 
-            // No users needed upload
-            finish_monthly_upload();
+            auto elapsed_in_new_month = seconds_t{tv.tv_sec - static_cast<uint32_t>(mktime(&last_month_end))};
+            auto month_cutoff = now_us() - elapsed_in_new_month;
+
+            // Same check for the charge manager
+            if (charge_manager.have_active_charges_started_before(month_cutoff, tv.tv_sec)) {
+                task_scheduler.updateCurrentTaskDelay(10_s);
+                return;
+            }
+
+            // The management connection is established only some time after boot.
+            if (!remote_access.is_mgmt_connected()) {
+                task_scheduler.updateCurrentTaskDelay(10_s);
+                return;
+            }
+
+            // Acquire generation lock
+            auto lock = ChargeLogGenerationLockHelper::try_lock(GenerationState::RemoteSend);
+            if (lock == nullptr) {
+                logger.printfln("Could not acquire charge log generation lock for remote upload. Another charge log generation (PDF/CSV download or upload) is already in progress.");
+                return;
+            }
+            pending_generation_lock = std::move(lock);
+
+            // Switch to fast polling while upload is in progress
+            task_scheduler.updateCurrentTaskDelay(1_s);
+
+            monthly_upload_next_config_idx = 0;
+            start_next_monthly_upload();
         }, 10_s, 4_h);
         // Delay so that all other start-up tasks can finish, because sending the protocols causes high load for quite some time.
         // Check only once every four hours, to avoid a stampede event at midnight on the 2nd of a month.
         // Protocols will thus be uploaded between midnight and 4:00 on the 2nd of a month.
+        // If the clock is not synced yet, or an upload is due but charging is in progress
+        // or the management connection is not established, retry every 10 seconds.
         // While actively uploading, the interval is decreased to 1 second.
     }
 
@@ -2126,6 +2094,31 @@ void ChargeTracker::register_urls()
 }
 
 #if MODULE_REMOTE_ACCESS_AVAILABLE()
+
+void ChargeTracker::remove_remote_upload_configs(uint8_t user_id)
+{
+    auto upload_configs = config.get("remote_upload_configs");
+    const size_t original_count = upload_configs->count();
+    for (int i = static_cast<int>(original_count) - 1; i >= 0; --i) {
+        if (upload_configs->get(i)->get("user_id")->asInt() != user_id) {
+            continue;
+        }
+
+        if (i == monthly_upload_active_config_idx) {
+            monthly_upload_active_config_idx = -1;
+        } else if (i < monthly_upload_active_config_idx) {
+            --monthly_upload_active_config_idx;
+        }
+        if (i < monthly_upload_next_config_idx) {
+            --monthly_upload_next_config_idx;
+        }
+        upload_configs->remove(static_cast<size_t>(i));
+    }
+
+    if (upload_configs->count() != original_count) {
+        API::writeConfig("charge_tracker/config", &config);
+    }
+}
 
 static void push_upload_result_error(uint32_t cookie, const char *error_msg)
 {
@@ -2200,7 +2193,14 @@ static void charge_log_send_tcp_task(void *arg)
         vTaskDelete(NULL);
     };
 
-    int tcp_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in6 local_addr, tcp_dest;
+    int tcp_sock = -1;
+    if (remote_access.management_socket_address(false, 0, local_addr) &&
+        remote_access.management_socket_address(true, 8080, tcp_dest)) {
+        tcp_sock = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    } else {
+        errno = ENOTCONN;
+    }
     if (tcp_sock < 0) {
         logger.printfln("Failed to create TCP socket for charge log: %s (%i)", strerror(errno), errno);
         charge_tracker.charge_log_send_ctx.error_code = ChargeLogSendError::ConnectionOpenFailed;
@@ -2211,12 +2211,6 @@ static void charge_log_send_tcp_task(void *arg)
         cleanup_and_delete_task();
         return;
     }
-
-    struct sockaddr_in local_addr;
-    memset(&local_addr, 0, sizeof(local_addr));
-    local_addr.sin_family = AF_INET;
-    local_addr.sin_port = 0;
-    local_addr.sin_addr.s_addr = inet_addr("10.123.123.2");
 
     int ret = bind(tcp_sock, reinterpret_cast<struct sockaddr *>(&local_addr), sizeof(local_addr));
     if (ret < 0) {
@@ -2231,17 +2225,11 @@ static void charge_log_send_tcp_task(void *arg)
         return;
     }
 
-    struct sockaddr_in src_addr;
+    struct sockaddr_in6 src_addr;
     socklen_t addr_len = sizeof(src_addr);
     if (getsockname(tcp_sock, reinterpret_cast<struct sockaddr *>(&src_addr), &addr_len) == 0) {
-        remote_access.send_port = ntohs(src_addr.sin_port);
+        remote_access.send_port = ntohs(src_addr.sin6_port);
     }
-
-    struct sockaddr_in tcp_dest;
-    memset(&tcp_dest, 0, sizeof(tcp_dest));
-    tcp_dest.sin_family = AF_INET;
-    tcp_dest.sin_port = htons(8080);
-    tcp_dest.sin_addr.s_addr = inet_addr("10.123.123.3");
 
     ret = connect(tcp_sock, reinterpret_cast<struct sockaddr *>(&tcp_dest), sizeof(tcp_dest));
     if (ret < 0) {
@@ -2343,11 +2331,11 @@ bool ChargeTracker::try_start_monthly_upload_for_user(int user_idx)
     }
 
     // Get user UUID from remote_access config
-    int user_id = upload_config->get("user_id")->asInt();
+    const auto user_id = static_cast<uint8_t>(upload_config->get("user_id")->asInt());
     const Config *remote_access_config = api.getState("remote_access/config");
     String user_uuid;
     for (const Config &user_cfg : remote_access_config->get("users")) {
-        if (user_cfg.get("id")->asUint8() == static_cast<uint8_t>(user_id)) {
+        if (user_cfg.get("id")->asUint8() == user_id) {
             user_uuid = user_cfg.get("uuid")->asString();
             break;
         }
@@ -2364,7 +2352,6 @@ bool ChargeTracker::try_start_monthly_upload_for_user(int user_idx)
 
     // Build the upload request from config
     auto upload_request_ptr = std::make_unique<RemoteUploadRequest>();
-    upload_request_ptr->config_index = user_idx;
     upload_request_ptr->remote_access_user_uuid = user_uuid;
     upload_request_ptr->file_type = file_type;
 
@@ -2440,10 +2427,36 @@ bool ChargeTracker::try_start_monthly_upload_for_user(int user_idx)
     return true;
 }
 
+void ChargeTracker::start_next_monthly_upload()
+{
+    const int config_count = static_cast<int>(config.get("remote_upload_configs")->count());
+    while (monthly_upload_next_config_idx < config_count) {
+        const int config_idx = monthly_upload_next_config_idx++;
+        if (try_start_monthly_upload_for_user(config_idx)) {
+            monthly_upload_active_config_idx = static_cast<int8_t>(config_idx);
+            return;
+        }
+    }
+    finish_monthly_upload();
+}
+
+void ChargeTracker::mark_monthly_upload_sent()
+{
+    if (!charge_log_send_ctx.is_monthly_email || monthly_upload_active_config_idx < 0) {
+        return;
+    }
+
+    auto upload_config = config.get("remote_upload_configs")->get_or_null(static_cast<size_t>(monthly_upload_active_config_idx));
+    if (static_cast<Config *>(upload_config) != nullptr) {
+        upload_config->get("last_upload_timestamp_min")->updateUint(rtc.timestamp_minutes());
+        API::writeConfig("charge_tracker/config", &config);
+    }
+}
+
 void ChargeTracker::finish_monthly_upload()
 {
-    monthly_upload_user_idx = -1;
-    monthly_upload_config_count = 0;
+    monthly_upload_next_config_idx = -1;
+    monthly_upload_active_config_idx = -1;
     pending_generation_lock.reset();
     task_scheduler.updateDelay(monthly_upload_task_id, 4_h);
 }
@@ -2624,12 +2637,8 @@ bool ChargeTracker::handle_charge_log_send_packet(PacketType type, NackReason na
         case ChargeLogSendState::RequestSent: {
             if (type == PacketType::Nack) {
                 if (nack_reason == NackReason::AlreadySent) {
-                    logger.printfln("Charge log already sent, updating last_upload_timestamp_min");
-                    if (remote_upload_request && !remote_upload_request->use_format_overrides && remote_upload_request->config_index >= 0) {
-                        int8_t cfg_idx = remote_upload_request->config_index;
-                        config.get("remote_upload_configs")->get(static_cast<uint8_t>(cfg_idx))->get("last_upload_timestamp_min")->updateUint(rtc.timestamp_minutes());
-                        API::writeConfig("charge_tracker/config", &config);
-                    }
+                    logger.printfln("Charge log %s already sent", charge_log_send_ctx.filename.c_str());
+                    mark_monthly_upload_sent();
                     if (remote_upload_request && remote_upload_request->use_format_overrides && remote_upload_request->cookie != 0) {
                         push_upload_result_success(remote_upload_request->cookie);
                     }
@@ -2755,6 +2764,7 @@ bool ChargeTracker::handle_charge_log_send_packet(PacketType type, NackReason na
 
         case ChargeLogSendState::WaitingForFinalAck: {
             if (type == PacketType::Ack) {
+                mark_monthly_upload_sent();
                 charge_log_send_ctx.state = ChargeLogSendState::Done;
                 logger.printfln("Charge log send completed successfully");
                 remote_upload_request.reset();
@@ -2791,6 +2801,8 @@ struct SubtotalStats {
     double charged;
     uint32_t cost_cents;
     uint32_t charges;
+    uint32_t last_seen_charge_end;
+    bool disambiguate;
 
     void add(const ChargeStart &cs, const ChargeEnd &ce, uint32_t electricity_price) {
         ++charges;
@@ -2799,6 +2811,8 @@ struct SubtotalStats {
         if (charged_invalid(cs, ce)) {
             return;
         }
+
+        last_seen_charge_end = std::max(last_seen_charge_end, cs.timestamp_minutes + (ce.charge_duration / 60));
 
         const float kwh = ce.meter_end - cs.meter_start;
         charged += kwh;
@@ -2863,6 +2877,7 @@ struct SubtotalList {
             capacity = new_capacity;
         }
 
+        // TODO: technically we have to use placement-new here, or use new[] above.
         items[count] = Subtotal{};
         items[count].id = id;
         last = count;
@@ -2926,8 +2941,11 @@ struct PDFStats {
             char name_b[DISPLAY_NAME_LENGTH + 4];
             params->display_name_cache[a.id].get(name_a);
             params->display_name_cache[b.id].get(name_b);
-            int cmp = strcasecmp(name_a, name_b);
-            return (cmp != 0) ? (cmp < 0) : (a.id < b.id);
+            int cmp = strncmp(name_a, name_b, std::size(name_a));
+            if (cmp != 0)
+                return cmp < 0;
+
+            return a.stats.last_seen_charge_end < b.stats.last_seen_charge_end;
         });
 
         std::sort(chargers.items, chargers.items + chargers.count, [params](const Subtotal &a, const Subtotal &b) {
@@ -2935,9 +2953,50 @@ struct PDFStats {
             char name_b[DISPLAY_NAME_LENGTH + 4];
             params->get_charger_display_name(a.id, name_a);
             params->get_charger_display_name(b.id, name_b);
-            int cmp = strcasecmp(name_a, name_b);
-            return (cmp != 0) ? (cmp < 0) : (a.id < b.id);
+            int cmp = strcmp(name_a, name_b);
+            if (cmp != 0)
+                return cmp < 0;
+
+            return a.stats.last_seen_charge_end < b.stats.last_seen_charge_end;
         });
+    }
+
+    void ensure_unique_display_names(const GenerationParams *params) {
+        if (users.failed || chargers.failed) {
+            logger.printfln("Not enough memory for subtotals in PDF charge log");
+        }
+
+        if (users.count >= 2) {
+            for (size_t i = 0; i < users.count - 1; ++i) {
+                char name_a[DISPLAY_NAME_LENGTH + 4];
+                char name_b[DISPLAY_NAME_LENGTH + 4];
+                params->display_name_cache[users.items[i + 0].id].get(name_a);
+                params->display_name_cache[users.items[i + 1].id].get(name_b);
+
+                // We've sorted users with identical names by the last_seen_charge_end timestamp.
+                // Every user with the same name except for the last needs disambiguation.
+                if (strncmp(name_a, name_b, std::size(name_a)) == 0) {
+                    users.items[i + 0].stats.disambiguate = true;
+                    users.items[i + 1].stats.disambiguate = false;
+                }
+            }
+        }
+
+        if (chargers.count >= 2) {
+            for (size_t i = 0; i < chargers.count - 1; ++i) {
+                char name_a[DISPLAY_NAME_LENGTH + 4];
+                char name_b[DISPLAY_NAME_LENGTH + 4];
+                params->get_charger_display_name(chargers.items[i + 0].id, name_a);
+                params->get_charger_display_name(chargers.items[i + 1].id, name_b);
+
+                // We've sorted chargers with identical names by the last_seen_charge_end timestamp.
+                // Every charger with the same name except for the last needs disambiguation.
+                if (strncmp(name_a, name_b, std::size(name_a)) == 0) {
+                    chargers.items[i + 0].stats.disambiguate = true;
+                    chargers.items[i + 1].stats.disambiguate = false;
+                }
+            }
+        }
     }
 };
 
@@ -2978,8 +3037,22 @@ static void subtotal_row_to_cells(char *buf, const char *name, const SubtotalSta
 
     const size_t name_len = std::min(strlen(name), static_cast<size_t>(DISPLAY_NAME_LENGTH + 3));
     memcpy(head, name, name_len);
-    head[name_len] = '\0';
-    head += name_len + 1;
+    head += name_len;
+
+    if (s.disambiguate) {
+        if (s.last_seen_charge_end != 0) {
+            const char *prefix = params->language == Language::English ? " to " : " bis ";
+            size_t prefix_len = strlen(prefix);
+            memcpy(head, prefix, prefix_len);
+            head += prefix_len;
+
+            head += timestamp_min_to_date_string(head, s.last_seen_charge_end, params->language);
+
+        }
+    }
+
+    *head = '\0';
+    ++head;
 
     head += 1 + format_number(head, s.charges, 0, lang);
     format_duration_sum(head, s.duration_s);
@@ -3301,6 +3374,7 @@ search_done:
 #endif
 
     stats.sort(params);
+    stats.ensure_unique_display_names(params);
 
     PDFReport report;
     build_pdf_report(report, *texts, params);

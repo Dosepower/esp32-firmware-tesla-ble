@@ -71,7 +71,7 @@ class WARP3TestBox(TestBox):
         else:
             self.A.set_selected_value(0, fault)
 
-    def is_diode_fauled(self):
+    def is_diode_faulted(self):
         return self.A.get_value()[0]
 
 
@@ -176,6 +176,9 @@ class WARP3TestBox(TestBox):
             self.tc.skip(f"EVSE does not support {gpio=}")
 
         return d[gpio]
+
+    def is_secure_boot_enabled(self):
+        return False
 
     def reset(self):
         self.set_cp('A')

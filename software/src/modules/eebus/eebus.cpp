@@ -68,7 +68,7 @@ static void update_lpc_constraints()
 
     const uint32_t incoming_ma = evse_common.get_slots().get(CHARGING_SLOT_INCOMING_CABLE)->get("max_current")->asUint();
     // Unknown phases (0) are treated as three phases
-    const uint32_t phases = evse_common.backend->phase_switching_capable() || evse_common.backend->get_phases() != 1 ? 3 : 1;
+    const uint32_t phases = evse_common.backend->phase_switching_capable_configuration() || evse_common.backend->get_phases() != 1 ? 3 : 1;
     // 0 until the EVSE reported the supply current
     const int power_max_w = static_cast<int>(incoming_ma / 1000 * phases * 230);
     eebus.usecases->lpc->update_constraints(power_max_w, 0);
@@ -87,8 +87,17 @@ static void update_usecases_from_phases(const Config *_phases_cfg)
         return;
 
     // Determine phase support (1-phase and/or 3-phase)
-    bool supports_1p = evse_common.backend->phase_switching_capable() || evse_common.backend->get_phases() == 1;
-    bool supports_3p = evse_common.backend->phase_switching_capable() || evse_common.backend->get_phases() == 3;
+    bool supports_1p;
+    bool supports_3p;
+
+    if (evse_common.backend->phase_switching_capable_configuration()) {
+        supports_1p = true;
+        supports_3p = true;
+    } else {
+        const uint32_t phases = evse_common.backend->get_phases();
+        supports_1p = phases == 1;
+        supports_3p = phases == 3;
+    }
 
     // Get cable current limits
     auto incoming = evse_common.get_slots().get(CHARGING_SLOT_INCOMING_CABLE)->get("max_current")->asUint();
@@ -632,7 +641,7 @@ void EEBus::setup()
         []() {
             update_limit();
         },
-        10_s, // Start after 10 seconds
+        0_s,  // Start immediately, so that the LPC failsafe limit applies right after boot (LPC-901)
         1_s); // Check every second
 }
 
@@ -948,6 +957,9 @@ void EEBus::toggle_module()
 #if EEBUS_MODE_EM()
         update_lpc_constraints();
 #endif
+#if EEBUS_ENABLE_LPP_USECASE()
+        usecases->lpp->set_preconfigured_failsafe(lpp_preconfigured_failsafe_w);
+#endif
         data_handler = make_unique_psram<SpineDataTypeHandler>();
         ship.enable_ship();
         logger.printfln("Module enabled");
@@ -961,8 +973,38 @@ void EEBus::toggle_module()
         // update_limit() does not run without usecases. Remove the last EEBUS limit, otherwise §14a would keep it forever.
         p14a_enwg.set_eebus_limit(false, 0);
 #endif
+#if EEBUS_ENABLE_LPP_USECASE()
+        // Without use cases the production is not limited by EEBUS anymore
+        report_lpp_limited(false, 0);
+#endif
     }
 }
+
+void EEBus::set_lpp_preconfigured_failsafe(int power_w)
+{
+    lpp_preconfigured_failsafe_w = power_w;
+#if EEBUS_ENABLE_LPP_USECASE()
+    if (usecases != nullptr) {
+        usecases->lpp->set_preconfigured_failsafe(power_w);
+    }
+#endif
+}
+
+#if EEBUS_ENABLE_LPP_USECASE()
+void EEBus::report_lpp_limited(bool limited, int limit_w)
+{
+#if MODULE_P9_EEG_AVAILABLE()
+    // Deferred, so that §9 EEG does not switch relays and run automation actions while a SPINE message is processed.
+    // The state is captured, so that every change is reported in order.
+    task_scheduler.scheduleOnce([this, limited, limit_w]() {
+        p9_eeg.set_eebus_limit(module_enabled, limited, static_cast<uint32_t>(std::max(limit_w, 0)));
+    });
+#else
+    (void)limited;
+    (void)limit_w;
+#endif
+}
+#endif
 
 // ManufacturerName-Model-UniqueID
 String EEBus::get_eebus_name()

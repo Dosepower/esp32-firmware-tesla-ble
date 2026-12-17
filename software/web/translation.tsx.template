@@ -22,7 +22,7 @@ import { h, Fragment, VNode } from "preact";
 import { signal, Signal } from "@preact/signals-core";
 import { toLocaleFixed } from "./util";
 import * as options from "../options";
-import { Language } from "./language";
+import { Language } from "../generated/language.enum";
 {{{additional_imports}}}
 
 {{{translation}}}
@@ -104,6 +104,13 @@ function translate<S extends string>(key: string): GetDictValue<S, Translation> 
     }
 
     return subtranslation;
+}
+
+// Look up a translation key and return its raw value (which may be a string or
+// a function that needs to be called with arguments). Returns undefined if the
+// key is not present in the active language's translation dictionary.
+export function translate_raw(key: string): any {
+    return translate(key);
 }
 
 export function removeUnicodeHacks(s: string) {

@@ -60,7 +60,7 @@ ISO15118_CONNECT_DURATION = 3 # seconds
 
 STACK_MASTER_UIDS = {
     '0': '61SMKP',
-    '2': '6DY5kB',
+    '2': '6LeFrC',
 }
 
 EXPECTED_DEVICE_IDENTIFIERS = {
@@ -84,10 +84,13 @@ EXPECTED_DEVICE_IDENTIFIERS = {
     '03B': BrickletPiezoSpeakerV2.DEVICE_IDENTIFIER,
     '03C': BrickletIndustrialDualRelay.DEVICE_IDENTIFIER,
     '20': BrickMaster.DEVICE_IDENTIFIER,
-    '20A': BrickletLEDStripV2.DEVICE_IDENTIFIER,
-    '20B': BrickletNFC.DEVICE_IDENTIFIER,
-    '20C': BrickletServoV2.DEVICE_IDENTIFIER,
-    '20D': BrickletColorV2.DEVICE_IDENTIFIER,
+    '20A': BrickletColorV2.DEVICE_IDENTIFIER,
+    '20B': BrickletColorV2.DEVICE_IDENTIFIER,
+    '21': BrickMaster.DEVICE_IDENTIFIER,
+    '21A': BrickletLEDStripV2.DEVICE_IDENTIFIER,
+    '21B': BrickletNFC.DEVICE_IDENTIFIER,
+    '21C': BrickletServoV2.DEVICE_IDENTIFIER,
+    '21D': BrickletColorV2.DEVICE_IDENTIFIER,
 }
 
 # maximum of each bin seen with the first ~ 180 chargers + 5 dB
@@ -439,42 +442,71 @@ class Stage3:
             current_position = self.try_action(servo, lambda device: device.get_current_position(channel))
 
     def is_color_bricklet_crashed(self):
-        for _ in range(5):
-            color = self.try_action('20D', lambda device: device.get_color())
+        for dev in ['20A', '20B', '21D']:
+            for _ in range(5):
+                color = self.try_action(dev, lambda device: device.get_color())
 
-            if max(color) > 50000:
-                return True
+                if max(color) > 50000:
+                    return True
 
-            time.sleep(0.2)
+                time.sleep(0.2)
 
-        return False
+            return False
 
     # internal
     def is_front_panel_led_blue(self):
-        color = self.try_action('20D', lambda device: device.get_color())
+        color = self.try_action('21D', lambda device: device.get_color())
         return color[2] / color[3] > 0.65 and color[3] > 10000
 
     # internal
     def is_front_panel_led_red(self):
-        color = self.try_action('20D', lambda device: device.get_color())
+        color = self.try_action('21D', lambda device: device.get_color())
 
         return color[0] / color[3] > 0.85 and color[3] > 5000
 
     # internal
     def is_front_panel_led_green(self):
-        color = self.try_action('20D', lambda device: device.get_color())
+        color = self.try_action('21D', lambda device: device.get_color())
 
         return color[1] / color[3] > 0.60 and color[3] > 10000
 
     # internal
     def is_front_panel_led_white(self):
-        color = self.try_action('20D', lambda device: device.get_color())
+        color = self.try_action('21D', lambda device: device.get_color())
 
         # White can saturate the sensor
         if color[0] >= 60000 and color[1] >= 60000 and color[2] >= 60000 and color[3] >= 60000:
             return True
 
         return color[0] / color[3] < 0.5 and color[1] / color[3] < 0.5 and color[2] / color[3] < 0.5 and color[3] > 10000
+
+    def detect_front_plate_type(self) -> (typing.Literal['powder', 'stainless', 'unknown'], int):
+        self.try_action('20A', lambda device: device.set_light(True))
+        self.try_action('20A', lambda device: device.set_configuration(BrickletColorV2.GAIN_1X, BrickletColorV2.INTEGRATION_TIME_154MS))
+        time.sleep(0.4)
+        c = self.try_action('20A', lambda device: device.get_color()).c
+
+        if 1100 <= c <= 1500:
+            return 'stainless', c
+
+        if 200 <= c <= 600:
+            return 'powder', c
+
+        return 'unknown', c
+
+    def detect_meter(self) -> (typing.Literal['meter', 'no_meter', 'unknown'], int):
+        self.try_action('20B', lambda device: device.set_light(True))
+        self.try_action('20B', lambda device: device.set_configuration(BrickletColorV2.GAIN_1X, BrickletColorV2.INTEGRATION_TIME_154MS))
+        time.sleep(0.4)
+        c = self.try_action('20B', lambda device: device.get_color()).c
+
+        if 1450 <= c <= 1600:
+            return 'meter', c
+
+        if 200 <= c <= 500:
+            return 'no_meter', c
+
+        return 'unknown', c
 
     # internal
     def check_iec_state(self, expected_state):
@@ -534,7 +566,7 @@ class Stage3:
         self.devices = {}
 
         for stack_position, positions in [('0', {'0': ['A', 'B', 'C', 'D'], '1': ['A', 'B', 'C', 'D'], '2': ['A', 'B', 'C', 'D'], '3': ['A', 'B', 'C']}),
-                                          ('2', {'0': ['A', 'B', 'C', 'D']})]:
+                                          ('2', {'0': ['A', 'B'], '1': ['A', 'B', 'C', 'D']})]:
             for brick_position, bricklet_positions in positions.items():
                 full_position = stack_position + brick_position
 
@@ -592,7 +624,7 @@ class Stage3:
 
                     self.devices[full_position] = device
 
-        self.try_action('20B', lambda device: device.simple_get_tag_id(255)) # clear tags from last test run
+        self.try_action('21B', lambda device: device.simple_get_tag_id(255)) # clear tags from last test run
 
         self.action_stop_queue = queue.Queue()
         self.action_enabled_ref = [True]
@@ -659,7 +691,7 @@ class Stage3:
     def test_front_panel_button(self, automatic):
         assert self.is_front_panel_button_pressed_function != None
 
-        servo = '20C'
+        servo = '21C'
         channel = 0
 
         try:
@@ -724,7 +756,7 @@ class Stage3:
             fatal_error('Could not test front panel button: {0}'.format(e))
 
     def get_nfc_tag_ids(self):
-        return [self.try_action('20B', lambda device: device.simple_get_tag_id(i)) for i in range(8)]
+        return [self.try_action('21B', lambda device: device.simple_get_tag_id(i)) for i in range(8)]
 
     def set_led_strip_color(self, left, middle=None, right=None):
         if middle == None:
@@ -733,7 +765,7 @@ class Stage3:
         if right == None:
             right = middle
 
-        self.try_action('20A', lambda device: device.set_led_values(0, right * 3 + middle * 5 + left * 3))
+        self.try_action('21A', lambda device: device.set_led_values(0, right * 3 + middle * 5 + left * 3))
 
     def beep_success(self):
         volume = 5
@@ -768,10 +800,17 @@ class Stage3:
         duration = -1
         timeout = 30
 
+        if self.generation <= 2:
+            def get_dc_protect_pins(gpio_state):
+                return [gpio_state[18], gpio_state[17], gpio_state[2]]  # 18: DC X30, 17: DC X6, 2: DC Error
+        else:
+            def get_dc_protect_pins(gpio_state):
+                return gpio_state[:3]  # 0: DC X30, 1: DC X6, 2: DC Error
+
         while duration < timeout:
             gpio_state = self.get_gpio_state_function()
 
-            if not any(gpio_state[:3]):
+            if not any(get_dc_protect_pins(gpio_state)):
                 if duration < 0:
                     print('DC fault already cleared')
                 else:
@@ -794,7 +833,7 @@ class Stage3:
             while duration < stay_cleared_timeout:
                 gpio_state = self.get_gpio_state_function()
 
-                if any(gpio_state[:3]):
+                if any(get_dc_protect_pins(gpio_state)):
                     if duration < 0:
                         fatal_error('DC fault immediately present again')
                     else:
@@ -976,13 +1015,10 @@ class Stage3:
         key = f'zauto_{phase}'
         all_results = []
 
-        for _ in range(4):
+        for _ in range(5):
             report[key] = blackbox.bb_measure_zauto()._asdict()
 
             if report[key]['passed']:
-                if self.generation <= 2:
-                    return
-
                 value, unit = report[key]['results']['ZLPE_Auto'].split(' ')
 
                 if unit == 'Ohm' and float(value) > 1:
@@ -1023,9 +1059,9 @@ class Stage3:
                 fatal_error(f'Electrical test failed: {json.dumps(report[key], indent=4)}')
 
             if try_count >= max_tries:
-                fatal_error('Electrical test was aborted too many times')
+                fatal_error('Electrical test was aborted by the Metrel electrical tester too many times')
 
-            print(yellow(f'WARNING: Electrical test was aborted, trying again in 10 seconds: {json.dumps(report[key], indent=4)}'))
+            print(yellow(f'WARNING: Electrical test was aborted by the Metrel electrical tester, trying again in 10 seconds: {json.dumps(report[key], indent=4)}'))
 
             self.change_cp_pe_state('A')
             time.sleep(RELAY_SETTLE_DURATION + EVSE_SETTLE_DURATION)
@@ -1302,7 +1338,7 @@ class Stage3:
         if not report['rcdi_positive']['passed']:
             fatal_error(f'Electrical test failed: {json.dumps(report["rcdi_positive"], indent=4)}')
 
-        if float(report['rcdi_positive']['results']['Id'].split(' ')[0]) < 5.4:
+        if self.generation >= 3 and float(report['rcdi_positive']['results']['Id'].split(' ')[0]) < 5.4:
             fatal_error(f'Electrical test failed (Id < 5.4 mA): {json.dumps(report["rcdi_positive"], indent=4)}')
 
         self.reset_dc_fault('C')
@@ -1316,80 +1352,104 @@ class Stage3:
         if not report['rcdi_negative']['passed']:
             fatal_error(f'Electrical test failed: {json.dumps(report["rcdi_negative"], indent=4)}')
 
-        if float(report['rcdi_negative']['results']['Id'].split(' ')[0]) < 5.4:
+        if self.generation >= 3 and float(report['rcdi_negative']['results']['Id'].split(' ')[0]) < 5.4:
             fatal_error(f'Electrical test failed (Id < 5.4 mA): {json.dumps(report["rcdi_negative"], indent=4)}')
 
         self.reset_dc_fault('C')
         self.verify_evse_not_crashed()
 
-        # step 07a: test Z line L1
-        print('Electrical test Z line L1')
+        if self.generation <= 2:
+            # step 07: test Z auto L1
+            print('Electrical test Z auto L1')
 
-        self.test_zline('L1', report)
+            self.test_zauto('L1', report)
 
-        self.verify_evse_not_crashed()
+            self.verify_evse_not_crashed()
+        else:
+            # step 07a: test Z line L1
+            print('Electrical test Z line L1')
 
-        # step 07b: test Z loop L1
-        print('Electrical test Z loop L1')
+            self.test_zline('L1', report)
 
-        self.test_zloop('L1', report)
+            self.verify_evse_not_crashed()
 
-        self.verify_evse_not_crashed()
+            # step 07b: test Z loop L1
+            print('Electrical test Z loop L1')
 
-        # step 07c: test Uc L1
-        print('Electrical test Uc L1')
+            self.test_zloop('L1', report)
 
-        self.test_uc('L1', report)
+            self.verify_evse_not_crashed()
 
-        self.verify_evse_not_crashed()
+            # step 07c: test Uc L1
+            print('Electrical test Uc L1')
 
-        # step 08a: test Z line L2
+            self.test_uc('L1', report)
+
+            self.verify_evse_not_crashed()
+
         self.change_meter_state('Type2-L2')
         time.sleep(RELAY_SETTLE_DURATION)
 
-        print('Electrical test Z line L2')
+        if self.generation <= 2:
+            # step 08: test Z auto L2
+            print('Electrical test Z auto L2')
 
-        self.test_zline('L2', report)
+            self.test_zauto('L2', report)
 
-        self.verify_evse_not_crashed()
+            self.verify_evse_not_crashed()
+        else:
+            # step 08a: test Z line L2
+            print('Electrical test Z line L2')
 
-        # step 08b: test Z loop L2
-        print('Electrical test Z loop L2')
+            self.test_zline('L2', report)
 
-        self.test_zloop('L2', report)
+            self.verify_evse_not_crashed()
 
-        self.verify_evse_not_crashed()
+            # step 08b: test Z loop L2
+            print('Electrical test Z loop L2')
 
-        # step 08c: test Uc L2
-        print('Electrical test Uc L2')
+            self.test_zloop('L2', report)
 
-        self.test_uc('L2', report)
+            self.verify_evse_not_crashed()
 
-        self.verify_evse_not_crashed()
+            # step 08c: test Uc L2
+            print('Electrical test Uc L2')
 
-        # step 09a: test Z line L3
+            self.test_uc('L2', report)
+
+            self.verify_evse_not_crashed()
+
         self.change_meter_state('Type2-L3')
         time.sleep(RELAY_SETTLE_DURATION)
 
-        print('Electrical test Z line L3')
+        if self.generation <= 2:
+            # step 09: test Z auto L3
+            print('Electrical test Z auto L3')
 
-        self.test_zline('L3', report)
+            self.test_zauto('L3', report)
 
-        self.verify_evse_not_crashed()
+            self.verify_evse_not_crashed()
+        else:
+            # step 09a: test Z line L3
+            print('Electrical test Z line L3')
 
-        # step 09b: test Z loop L3
-        print('Electrical test Z loop L3')
+            self.test_zline('L3', report)
 
-        self.test_zloop('L3', report)
+            self.verify_evse_not_crashed()
 
-        self.verify_evse_not_crashed()
+            # step 09b: test Z loop L3
+            print('Electrical test Z loop L3')
 
-        # step 09c: test Uc L3
-        print('Electrical test Uc L3')
+            self.test_zloop('L3', report)
 
-        self.test_uc('L3', report)
+            self.verify_evse_not_crashed()
 
-        self.verify_evse_not_crashed()
+            # step 09c: test Uc L3
+            print('Electrical test Uc L3')
+
+            self.test_uc('L3', report)
+
+            self.verify_evse_not_crashed()
 
         # step 10: test R iso L1
         self.change_meter_state('Type2-L1')

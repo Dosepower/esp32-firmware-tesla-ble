@@ -133,22 +133,22 @@ protected:
     void update_all_data() override;
     void fetch_all_data() override;
     void publish_all_data() override;
+    void write_persistent_config_to_evse() override {};
     //End IEvseBackend implementation
 
     // PhaseSwitcherBackend implementation
     uint32_t get_phase_switcher_priority()                           override {return 4;}
-    bool phase_switching_capable()                                   override {return false;}
+    bool phase_switching_capable_hardware()                          override {return false;}
+    bool phase_switching_capable_configuration()                     override {return false;}
     bool can_switch_phases_now(uint32_t phases_wanted)               override {return false;}
     uint32_t get_phases()                                            override {return 3;}
-    PhaseSwitcherBackend::SwitchingState get_phase_switching_state() override {return PhaseSwitcherBackend::SwitchingState::Ready;} // Don't report an error when phase_switching_capable() is false.
+    PhaseSwitcherBackend::SwitchingState get_phase_switching_state() override {return PhaseSwitcherBackend::SwitchingState::Ready;} // Don't report an error when phase_switching_capable_configuration() is false.
     bool switch_phases(uint32_t phases_wanted)                       override {return false;}
     bool is_external_control_allowed()                               override {return false;}
 
     ConfigRoot user_calibration;
 
 private:
-    void get_debug_line_impl(StringBuilder *sb);
-
     EVSEAllData all_data;
 };
 

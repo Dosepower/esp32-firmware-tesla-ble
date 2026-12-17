@@ -31,6 +31,7 @@
 #include "tools/net.h"
 #include "tools/hexdump.h"
 #include "tools/printf.h"
+#include "options.h"
 
 #if !MODULE_NFC_AVAILABLE()
 // Keep the register layout independent of the NFC module.
@@ -43,7 +44,8 @@
 // 3 - Add phase switch, EVSE LED color, EVSE GPIOs, NFC tag injection
 // 4 - Add button state
 // 5 - Add beta version number
-#define MODBUS_TABLE_VERSION 5
+// 6 - Add all energy meters
+#define MODBUS_TABLE_VERSION 6
 
 struct WarpInputRegisterCtx {
         Option<float> energy_abs = {};
@@ -380,6 +382,20 @@ Option<ModbusTCP::TwoRegs> ModbusTCP::getWarpInputRegister(uint16_t reg, WarpInp
         }
 #endif
     }
+#if MODULE_METERS_AVAILABLE()
+    else if (reg >= 30000 && reg < 30000 + OPTIONS_MODBUS_TCP_HIGHEST_METERS_MAX_SLOTS_OVER_ALL_FIRMWARES() * 1000) {
+        static_assert(OPTIONS_METERS_MAX_SLOTS() <= OPTIONS_MODBUS_TCP_HIGHEST_METERS_MAX_SLOTS_OVER_ALL_FIRMWARES());
+        report_illegal_data_address = false;
+
+        reg -= 30000;
+        uint32_t slot = reg / 1000;
+        uint32_t index = (reg % 1000) / 2;
+        const Config *value_ids = nullptr;
+        meters.get_value_ids(slot, &value_ids);
+        if (value_ids != nullptr && index < value_ids->count())
+            val.u = value_ids->get(index)->asUint16();
+    }
+#endif
 
     if (this->send_illegal_data_address && report_illegal_data_address)
         return {};
@@ -469,16 +485,30 @@ Option<ModbusTCP::TwoRegs> ModbusTCP::getWarpHoldingRegister(uint16_t reg) {
     if (reg >= 4000 && reg < 4014) {
         report_illegal_data_address = false;
 
-#if MODULE_NFC_AVAILABLE()
-        if (cache->has_feature_nfc) {;
-            // The NFC ID is already in network order but will be swapped.
-            for(size_t i = 0; i < 4; ++i) {
-                val.chars[i] = cache->nfc_tag_injection_buffer[(reg - 4000) * 2 + i];
-            }
-            val.u = swapBytes(val.u);
+#if MODULE_NFC_INJECTION_AVAILABLE()
+        // The NFC ID is already in network order but will be swapped.
+        for(size_t i = 0; i < 4; ++i) {
+            val.chars[i] = cache->nfc_tag_injection_buffer[(reg - 4000) * 2 + i];
         }
+        val.u = swapBytes(val.u);
 #endif
     }
+#if MODULE_METERS_AVAILABLE()
+    else if (reg >= 30000 && reg < 30000 + OPTIONS_MODBUS_TCP_HIGHEST_METERS_MAX_SLOTS_OVER_ALL_FIRMWARES() * 1000) {
+        static_assert(OPTIONS_METERS_MAX_SLOTS() <= OPTIONS_MODBUS_TCP_HIGHEST_METERS_MAX_SLOTS_OVER_ALL_FIRMWARES());
+        report_illegal_data_address = false;
+
+        reg -= 30000;
+        uint32_t slot = reg / 1000;
+        uint32_t index = (reg % 1000) / 2;
+        const Config *values = nullptr;
+        meters.get_values(slot, &values);
+        if (values == nullptr || values->count() <= index)
+            val.f = NAN;
+        else
+            val.f = values->get(index)->asFloat();
+    }
+#endif
 
     if (this->send_illegal_data_address && report_illegal_data_address)
         return {};
@@ -806,46 +836,89 @@ TFModbusTCPExceptionCode ModbusTCP::setWarpHoldingRegisters(uint16_t start_addre
         if (reg >= 4000 && reg < 4014) {
             report_illegal_data_address = false;
 
-#if MODULE_NFC_AVAILABLE()
-            if (cache->has_feature_nfc) {
-                // The NFC ID was already in network order but was swapped above.
-                val.u = swapBytes(val.u);
+#if MODULE_NFC_INJECTION_AVAILABLE()
+            // The NFC ID was already in network order but was swapped above.
+            val.u = swapBytes(val.u);
 
-                for(size_t j = 0; j < 4; ++j) {
-                    cache->nfc_tag_injection_buffer[(reg - 4000) * 2 + j] = val.chars[j];
+            for(size_t j = 0; j < 4; ++j) {
+                cache->nfc_tag_injection_buffer[(reg - 4000) * 2 + j] = val.chars[j];
+            }
+
+            // Inject tag if the tag type register(s) were written, but only if either the lower or both registers were written.
+            if (reg == 4012 && ((i + start_address == 4013) || data_count > 1)) {
+                char buf[NFC_TAG_ID_STRING_LENGTH + 1];
+
+                add_separator(cache->nfc_tag_injection_buffer,
+                                strnlen(cache->nfc_tag_injection_buffer, NFC_TAG_ID_STRING_WITHOUT_SEPARATOR_LENGTH),
+                                buf);
+
+                // Accepts both 0 - 5 and '0' to '5'
+                uint32_t tag_type = cache->nfc_tag_injection_buffer[ARRAY_SIZE(cache->nfc_tag_injection_buffer) - 1] & 0x0F;
+                // Accepts both 0 - 2 and '0' to '2'
+                uint8_t injection_type = cache->nfc_tag_injection_buffer[ARRAY_SIZE(cache->nfc_tag_injection_buffer) - 5] & 0x0F;
+
+                const char *command = "nfc/inject_tag";
+                if (injection_type == 1)
+                    command = "nfc/inject_tag_start";
+                else if (injection_type == 2)
+                    command = "nfc/inject_tag_stop";
+
+                String err = api.callCommand(command, Config::ConfUpdateObject{{
+                        {"tag_type", tag_type},
+                        {"tag_id", CoolString{buf}}
+                    }});
+                if (!err.isEmpty()) {
+                    logger.printfln("Failed to inject tag: %s", err.c_str());
                 }
-
-                // Inject tag if the tag type register(s) were written, but only if either the lower or both registers were written.
-                if (reg == 4012 && ((i + start_address == 4013) || data_count > 1)) {
-                    char buf[NFC_TAG_ID_STRING_LENGTH + 1];
-
-                    add_separator(cache->nfc_tag_injection_buffer,
-                                  strnlen(cache->nfc_tag_injection_buffer, NFC_TAG_ID_STRING_WITHOUT_SEPARATOR_LENGTH),
-                                  buf);
-
-                    // Accepts both 0 - 5 and '0' to '5'
-                    uint32_t tag_type = cache->nfc_tag_injection_buffer[ARRAY_SIZE(cache->nfc_tag_injection_buffer) - 1] & 0x0F;
-                    // Accepts both 0 - 2 and '0' to '2'
-                    uint8_t injection_type = cache->nfc_tag_injection_buffer[ARRAY_SIZE(cache->nfc_tag_injection_buffer) - 5] & 0x0F;
-
-                    const char *command = "nfc/inject_tag";
-                    if (injection_type == 1)
-                        command = "nfc/inject_tag_start";
-                    else if (injection_type == 2)
-                        command = "nfc/inject_tag_stop";
-
-                    String err = api.callCommand(command, Config::ConfUpdateObject{{
-                            {"tag_type", tag_type},
-                            {"tag_id", CoolString{buf}}
-                        }});
-                    if (!err.isEmpty()) {
-                        logger.printfln("Failed to inject tag: %s", err.c_str());
-                    }
-                    memset(cache->nfc_tag_injection_buffer, 0, sizeof(cache->nfc_tag_injection_buffer));
-                }
+                memset(cache->nfc_tag_injection_buffer, 0, sizeof(cache->nfc_tag_injection_buffer));
             }
 #endif
         }
+#if MODULE_METERS_AVAILABLE()
+        else if (reg >= 30000 && reg < 30000 + OPTIONS_MODBUS_TCP_HIGHEST_METERS_MAX_SLOTS_OVER_ALL_FIRMWARES() * 1000) {
+            static_assert(OPTIONS_METERS_MAX_SLOTS() <= OPTIONS_MODBUS_TCP_HIGHEST_METERS_MAX_SLOTS_OVER_ALL_FIRMWARES());
+
+            if (reg == start_address) {
+                // Only support writing complete floats
+                if (reg % 2 != 0 || data_count % 2 != 0) {
+                    return TFModbusTCPExceptionCode::IllegalDataAddress;
+                }
+
+                reg -= 30000;
+
+                uint32_t slot = reg / 1000;
+                uint32_t end_slot = (reg + data_count - 1) / 1000;
+
+                // Don't support writing across two meter slots
+                if (slot != end_slot) {
+                    return TFModbusTCPExceptionCode::IllegalDataAddress;
+                }
+
+                reg = reg % 1000;
+
+                uint32_t start_idx = reg / 2;
+                uint32_t end_idx = start_idx + data_count / 2 - 1;
+
+                if (meters.get_meter_class(slot) != MeterClassID::API) {
+                    return TFModbusTCPExceptionCode::IllegalDataAddress;
+                }
+
+                const Config *value_ids = nullptr;
+                meters.get_value_ids(slot, &value_ids);
+                if (value_ids == nullptr || end_idx >= value_ids->count()) {
+                    return TFModbusTCPExceptionCode::IllegalDataAddress;
+                }
+
+                reg = start_address;
+            }
+
+            report_illegal_data_address = false;
+
+            uint32_t slot = (reg - 30000) / 1000;
+            uint32_t idx = (reg % 1000) / 2;
+            meters.update_value(slot, idx, val.f, true);
+        }
+#endif
     }
 
     if (this->send_illegal_data_address && report_illegal_data_address) {
@@ -1291,7 +1364,7 @@ void ModbusTCP::start_server() {
     this->hook = server.add_transfer_hook([idx=this->trace_buffer_index](TFModbusTCPServerTransferDirection direction, uint64_t connection_id, const uint8_t *buffer, size_t length){
         // ('S' or 'R') + strlen(UINT64_MAX)=20 + (null terminator or \n)
         // Rest is maximum length of one modbus packet * 2 for bin->hex
-        char hex[22 + (TF_MODBUS_TCP_HEADER_LENGTH + std::max(TF_MODBUS_TCP_MAX_REQUEST_PAYLOAD_LENGTH, TF_MODBUS_TCP_MAX_RESPONSE_PAYLOAD_LENGTH)) * 2];
+        char hex[22 + (TF_MODBUS_TCP_HEADER_LENGTH + TF_MODBUS_TCP_MAX_PAYLOAD_LENGTH) * 2];
 
         size_t written = snprintf_u(hex, std::size(hex), "%llu%c", connection_id, direction == TFModbusTCPServerTransferDirection::Send ? 'S' : 'R');
 
