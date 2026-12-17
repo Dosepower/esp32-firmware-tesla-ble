@@ -7,7 +7,7 @@ All other sources and tools are downloaded from public URLs at pinned versions.
 git clone https://github.com/Dosepower/esp32-firmware-tesla-ble.git
 cd esp32-firmware-tesla-ble/software
 
-# 1. SDK (ESP-IDF 5.5.6 / Arduino 3.3.12 libraries) from pinned public sources, about 3 GB, a few minutes
+# 1. SDK (ESP-IDF 5.5.6 / Arduino 3.3.13 libraries) from pinned public sources
 python3 lib-builder/tesla_sdk.py prepare --build \
     --policy tesla-psram-first-nimble-single-link-init-v2 --root "$PWD/.pio/tesla-sdk"
 
@@ -23,7 +23,7 @@ uv run --frozen pio run -e warp4_tesla_ble_nimble_review
 ```
 
 The result in `software/build/` is
-`warp4_firmware-UNSIGNED_2_13_6_<build-id>_<commit>_<branch>_ota.bin`.
+`warp4_firmware-UNSIGNED_2_14_0_<build-id>_<commit>_<branch>_ota.bin`.
 It is produced by the unchanged upstream post action `merge_firmware_hook.py`.
 It is an unsigned custom build; the WARP web updater asks for confirmation before installing it.
 `pio run -t upload` and other device targets are rejected by `tesla_build_guard.py`.
@@ -33,7 +33,7 @@ It is an unsigned custom build; the WARP web updater asks for confirmation befor
 `lib-builder/tesla_sdk.py`:
 - Clones the pinned esp-idf, esp32-arduino-lib-builder and Tinkerforge arduino-esp32 commits.
   It verifies the v5.5.6 release tag and installs the ESP-IDF tools into `<root>/tools`.
-- Freezes the three managed components to the versions of the official 2.13.6 package and checks their registry hashes.
+- Freezes the three managed components to the versions of the official 2.14.0 package and checks their registry hashes.
 - Applies `patches/lib-builder*` (upstream patches plus 0002 and the modified 0009) and `lib-builder/nimble-init-v2/sdk.patch`.
 - Writes the configuration: upstream `defconfig.esp32secure` plus the Tesla overlays.
   It rejects any change of protected security/partition keys.
@@ -56,7 +56,7 @@ The firmware build checks this manifest again (`tesla_build_guard.py`) and refus
   Do not publish binaries if that matters to you.
 - The build guard runs a native LittleFS/VFS acceptance test on the host first (needs `gcc`/`g++`).
 
-## Verification build of this branch
+## Historical verification build (2.13.6 only)
 
 Done once from a fresh `git clone` with a fresh SDK root, a fresh PlatformIO core directory and a fresh `.venv`.
 The uv package cache was reused. Build-ID `2.13.6+6aeddbcc`, commit `cc2fdc18614657a`.

@@ -5,22 +5,16 @@ Subject: [PATCH] heap: Add MALLOC_CAP_IRAM, reserve regions for manual
  allocation
 
 ---
- components/heap/include/esp_heap_caps.h    |  9 +++++++++
- components/heap/port/esp32/memory_layout.c | 24 +++++++++++++++-------
- 2 files changed, 26 insertions(+), 7 deletions(-)
-
 diff --git a/components/heap/include/esp_heap_caps.h b/components/heap/include/esp_heap_caps.h
-index c5aaed2fbc..526ad33c46 100644
+index 392cc2b207..f5df27eae8 100644
 --- a/components/heap/include/esp_heap_caps.h
 +++ b/components/heap/include/esp_heap_caps.h
-@@ -50,8 +50,17 @@ extern "C" {
+@@ -50,6 +50,15 @@ extern "C" {
  #define MALLOC_CAP_SIMD             (1<<20) ///< Memory must be capable of being used for SIMD instructions (i.e. allow for SIMD-specific-bit data accesses)
  #define MALLOC_CAP_SPIRAM_NO_ENC    (1<<21) ///< Memory must be in the PSRAM region exempt from flash encryption (plaintext in PSRAM; see CONFIG_SPIRAM_ENC_EXEMPT)
  
 +#define MALLOC_CAP_IRAM             (1<<29) ///< Memory must be in non-DRAM IRAM
 +
- #define MALLOC_CAP_INVALID          (1<<31) ///< Memory can't be used / list end marker
- 
 +// Bluetooth ROM data owns this region while the controller is linked.
 +#ifndef CONFIG_BT_ENABLED
 +#define MANUALLY_RESERVED_6432B_AT_0x3FFAE6E0_DRAM
@@ -28,11 +22,11 @@ index c5aaed2fbc..526ad33c46 100644
 +#define MANUALLY_RESERVED_15072B_AT_0x3FFE0440_DRAM
 +#define MANUALLY_RESERVED_8192B_AT_0x4009E000_IRAM
 +
- /**
-  * @brief callback called when an allocation operation fails, if registered
-  * @param size in bytes of failed allocation
+ /** @cond */
+ /*
+  * Internal use only, do not use in application code. Bit 30 is reserved, do not use it for custom caps.
 diff --git a/components/heap/port/esp32/memory_layout.c b/components/heap/port/esp32/memory_layout.c
-index b35d8c1b3e..4b3cbb0216 100644
+index b35d8c1b3e..348c37913b 100644
 --- a/components/heap/port/esp32/memory_layout.c
 +++ b/components/heap/port/esp32/memory_layout.c
 @@ -51,7 +51,7 @@ const soc_memory_type_desc_t soc_memory_types[] = {
@@ -77,6 +71,3 @@ index b35d8c1b3e..4b3cbb0216 100644
 +#ifdef MANUALLY_RESERVED_8192B_AT_0x4009E000_IRAM
 +SOC_RESERVE_MEMORY_REGION(0x4009E000, 0x400A0000, manual_heap_iram);
 +#endif
--- 
-2.47.2
-

@@ -1,57 +1,56 @@
 {
   "schema": 1,
   "policy": "tesla-psram-first-nimble-single-link-init-v2",
-  "upstream_identity_unchanged": true,
   "approval": "candidate-for-independent-review-NOT-approved",
-  "sdk_patch_sha256": "63c328d27dea40cd4a4bc2b328fc486b947ac97f4cafc43337f3f4c7654eaa92",
+  "sdk_patch_sha256": "c51552148feff08324f52068c282704968a9708f224b76567f0df07f19c7713f",
   "files": {
     "components/bt/common/osal/src/bt_osal_freertos.c": {
       "before_sha256": "bc27ab521847681e69437d140dcd60ee2d064b5216af73bcbb733e8cdb3c69d5",
       "after_sha256": "4b2fc5445eb089eba98f293fbaef14950bf39edf1bc9b6f3eb28fc8cc47ccdeb"
     },
     "components/bt/host/nimble/esp-hci/src/esp_nimble_hci.c": {
-      "before_sha256": "ac0b49ffa456e7497c69ac6ac30dff7db4a6b45670b2be7cdfa59ef77b3eb5f6",
-      "after_sha256": "4ef4ee7cf424a5a325cd6bcf60cd3a116db7a9b10ef06360cbd9f5d3c1535e1f"
+      "before_sha256": "680fa25da9ee502931c5e813409853774802fc43649a79f3b88eafdd451d51ae",
+      "after_sha256": "6a379ca94f8f23772ec6783e5d0e522e5778733dc09c383bacf3af18d597d420"
     },
     "components/bt/host/nimble/nimble/nimble/host/include/host/ble_hs.h": {
-      "before_sha256": "3504a9b5e9486a7bab96fff75333dcea12c99b296f95007fa464b3da11af116b",
-      "after_sha256": "45e0882e520a453629aafe383258f8ec646f280209db90a45af87b866318f646"
+      "before_sha256": "3a0389a809bef9b66dc922532a0a50eb27ed944594ede87fccab041efea3b388",
+      "after_sha256": "adde91c26d06ea692eda960fc88e5f189d3776bfed35687c9f2f28ed486a236f"
     },
     "components/bt/host/nimble/nimble/nimble/host/src/ble_att.c": {
-      "before_sha256": "3db2a7d5c6a3076502a3fafc032234b14877ba76afd73ac6a6a147416b89533a",
-      "after_sha256": "4a89ecfc873c1a6a89eea339d9847bb03c1148722c0ff54354254ec6b4695ed4"
+      "before_sha256": "0ee2bc4c3a627a08cae6393eac32336e21add44e227821748757d9b38fbcd516",
+      "after_sha256": "4200ccf98e736e5b44b083d92be4a2a771d6a2b60b810c7f0c4c8b48d830a511"
     },
     "components/bt/host/nimble/nimble/nimble/host/src/ble_hs.c": {
-      "before_sha256": "54e9d6b0c93a1bd1ad6218bfe667b8a2c39b9824c22f84987794d70416c46682",
-      "after_sha256": "a6cec9abed36763afdc8d398ee061eec926fbb668f6f2a25c14b648afefaa43b"
+      "before_sha256": "c44cf81451a7ea48a7586bd08896fbd005fe67bd455ecac43c353074faccc167",
+      "after_sha256": "881b838bf717674cf5d7f8ba37b814848ad64a3898776836c35e524c8c470daa"
     },
     "components/bt/host/nimble/nimble/nimble/host/src/ble_hs_flow.c": {
       "before_sha256": "c4bfa572750c4fcc7f07ed5d7e9bbaa05407d6b5f32adaec9c2d960374fe3f58",
       "after_sha256": "385a7d1b7ee8834dfd075f63adbca1d644a96d54a71c2b621949ec710f7a603a"
     },
     "components/bt/host/nimble/nimble/nimble/host/src/ble_hs_hci.c": {
-      "before_sha256": "5c5f560bb30a6da8565f76cb63a2eeb384fd48ac75f94dd398852083945f3fd9",
-      "after_sha256": "84fdd11a386987293b837430e3b0472ca3c3f9e275ab6987731b4b92d941f3c7"
+      "before_sha256": "10a7e6b0dbfb6cb7627a27a37da8ac5a391b548f6595d7c326b626eaf485faeb",
+      "after_sha256": "6fb7a81f8137fbeed5672dd731c98235a8c00edd615847193c6ce367e350b756"
     },
     "components/bt/host/nimble/nimble/nimble/host/src/ble_hs_hci_priv.h": {
-      "before_sha256": "734efbca833548a555ac6ea8e64202af013042559853000e4fdba7cc5b42bffb",
-      "after_sha256": "c795fbf8118912e442feb472f717be0f8d43457de04b01f1bc317b4659d491b3"
+      "before_sha256": "bb0fde7423b0fffaf413427b919c8a22537b99e6c411ef1d13424c1d6c9854e8",
+      "after_sha256": "3f449987e9163c297b895cf57ab006a6d13feccd28dd7682ba3e347d8a1a6f86"
     },
     "components/bt/host/nimble/nimble/nimble/host/src/ble_hs_priv.h": {
       "before_sha256": "f1754c66480346231a3ded27c6908478ae01ebc77821de1956a2ded9f0071cc3",
       "after_sha256": "c4bbedfada52b48a39c72583a1ac03aa360e4ed0cc8c9e6adff59578b2a5bbfe"
     },
     "components/bt/host/nimble/nimble/nimble/host/src/ble_hs_stop.c": {
-      "before_sha256": "ddd8a64e3b04f9ca48ebdf291d65205c48bc7471c2bd4c60d4384e4369c6d81d",
-      "after_sha256": "d1ec7ffce1b9fa74b01286b6e75bf6b271cff911f47a56dde6d1d2472abd6a8f"
+      "before_sha256": "ac3518326bfaabbcbee08b35baec85334befc9ae8f85ade4b64eb83c738d24cc",
+      "after_sha256": "f44f8b164cc9096943de018b4bda091065aff5e8bb337b6fbb1bcc13aba30e58"
     },
     "components/bt/host/nimble/nimble/porting/nimble/src/nimble_port.c": {
-      "before_sha256": "e7c41433687eacd9828592d49c9ef9d6ff22da482b14b61094fea421fe44940f",
-      "after_sha256": "26a6c87ba7f5e73ed32821acec816c7db5e346eb3d11c2cdb092e499372d4e98"
+      "before_sha256": "81b2ede46254410d33cc7d54145170422da64916e2624db40cc93920f46efc24",
+      "after_sha256": "e6b1b9a6564db79871c92d1f13f7d3908c89f2a322cc167b5b680fe24286a5e9"
     },
     "components/bt/host/nimble/nimble/porting/npl/freertos/src/npl_os_freertos.c": {
-      "before_sha256": "b46840b2f54a9f1d2ecb253cfe5ad837ce6a972fe290745efafc38607b71adbe",
-      "after_sha256": "91029df9d6bd3d828b84400b75a84539ab7debbd9202bb099763d20ec480af36"
+      "before_sha256": "28ee1acedfe427c189a6932336daf8087edbf89f87c4d065e5a420e80e595bcc",
+      "after_sha256": "f92446ae64a287f1d4135dbd8609e3e89b615eff624b1b8371e22b9333bd93f0"
     }
   }
 }
