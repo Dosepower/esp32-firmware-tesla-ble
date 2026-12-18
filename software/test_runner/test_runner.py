@@ -16,6 +16,8 @@ import fcntl
 import errno
 import fnmatch
 import random
+import shutil
+import traceback
 from tinkerforge_util.colored import red, green, blue, purple, gray
 from junit_xml import TestSuite as JTestSuite, TestCase as JTestCase, to_xml_report_string
 import tinkerforge_util as tfutil
@@ -26,6 +28,77 @@ from urllib.request import urlopen
 from urllib.error import HTTPError
 
 DEFAULT_TEST_TIMEOUT = 5 * 60
+DEFAULT_COREDUMP_DIR = Path(__file__).parent / "coredumps"
+COREDUMP_INFO_PREFIX = b"___tf_coredump_info_start___"
+COREDUMP_INFO_SUFFIX = b"___tf_coredump_info_end___"
+
+def coredump_firmware_name(coredump):
+    start = coredump.find(COREDUMP_INFO_PREFIX)
+    if start < 0:
+        return None
+
+    start += len(COREDUMP_INFO_PREFIX)
+    end = coredump.find(COREDUMP_INFO_SUFFIX, start)
+    if end < 0:
+        return None
+
+    try:
+        return json.loads(coredump[start:end])['firmware_file_name']
+    except (ValueError, KeyError):
+        return None
+
+def save_firmware_elf(coredump, coredump_dir, firmware_elf):
+    """
+    The firmware ELF is only copied if it contains the firmware name stored in the core dump.
+    The copy is named like the ELF that coredump.py searches for.
+    """
+    name = coredump_firmware_name(coredump)
+    if name is None:
+        return None
+
+    path = coredump_dir / f"{name}.elf"
+    if path.exists():
+        return path
+
+    if name.encode('utf-8') not in firmware_elf.read_bytes():
+        return None
+
+    shutil.copyfile(firmware_elf, path)
+    return path
+
+def save_and_erase_coredump(host, coredump_dir, firmware_elf, reason, tprint):
+    """
+    A core dump that exists before a test would fail the device health check of every test.
+    """
+    try:
+        with urlopen(f'http://{host}/coredump/state', timeout=5) as req:
+            if not json.loads(req.read())['coredump_available']:
+                return
+    except HTTPError as e:
+        if e.code == 404:
+            return  # No coredump module or no HTTP API (e.g. minimal)
+        raise
+
+    with urlopen(f'http://{host}/coredump/coredump.elf', timeout=30) as req:
+        coredump = req.read()
+
+    coredump_dir.mkdir(parents=True, exist_ok=True)
+    path = coredump_dir / f"{host}_{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.elf"
+    path.write_bytes(coredump)
+
+    with urlopen(f'http://{host}/coredump/erase', timeout=10) as req:
+        req.read()
+
+    msg = f"Device had a core dump {reason}. Saved it to {path.resolve()} and erased it on the device."
+
+    if firmware_elf is not None:
+        elf_path = save_firmware_elf(coredump, coredump_dir, firmware_elf)
+        if elf_path is not None:
+            msg += f" Firmware ELF: {elf_path.resolve()}"
+        else:
+            msg += f" {firmware_elf} does not belong to this core dump."
+
+    tprint(red(msg))
 
 def main():
     parser = argparse.ArgumentParser()
@@ -35,9 +108,14 @@ def main():
     parser.add_argument("--tty",                             help="Path to the serial device of the ESP under test.")
     parser.add_argument("--brickd",                          help="Host of the brick daemon that controls the testbox hardware")
     parser.add_argument("--list-tests", action='store_true', help="Skip all tests that would be executed, only print their names")
+    parser.add_argument("--no-factory-reset", action='store_true', help="Skip the factory reset and 60-second wait before each suite")
     parser.add_argument("--no-shuffle", action='store_true', help="Don't shuffle test suites and tests")
+    parser.add_argument("--coredump-dir", type=Path, default=DEFAULT_COREDUMP_DIR, help="Directory for core dumps found on the ESP under test.")
+    parser.add_argument("--firmware-elf", type=Path,         help="ELF of the firmware on the ESP under test. Is copied into --coredump-dir if it belongs to a saved core dump. Also saves a core dump left after the last test.")
 
     args = parser.parse_args()
+
+    args.coredump_dir = args.coredump_dir.expanduser()
 
     result = []
 
@@ -46,14 +124,9 @@ def main():
 
     suite_runs: list[tuple[Path, str]] = []  # (suite_path, test_filter)
 
-    if len(args.test_filter) > 0:
-        test_filter = args.test_filter
-    else:
-        if args.host is None:
-            print(red("A test filter or host is required"))
-            parser.print_help()
-            sys.exit(1)
+    modules = []
 
+    if args.host != None:
         BOOTUP_TIMEOUT = 30
 
         for retry in range(BOOTUP_TIMEOUT):
@@ -75,6 +148,14 @@ def main():
                     continue
                 raise
 
+    if len(args.test_filter) > 0:
+        test_filter = args.test_filter
+    else:
+        if args.host is None:
+            print(red("A test filter or host is required"))
+            parser.print_help()
+            sys.exit(1)
+
         test_filter = [f'{x}/*/*' for x in modules]
 
     for tf in test_filter:
@@ -84,6 +165,9 @@ def main():
             paths += Path(__file__).parent.glob(f"./tests/{suite_filter}.py")
         for p in paths:
             suite_runs.append((p, test_filter))
+
+    if args.host is not None and not args.list_tests:
+        save_and_erase_coredump(args.host, args.coredump_dir, args.firmware_elf, "before the first test", tprint)
 
     # Skip underscore-prefixed helper modules and modules without "run_testsuite"
     suite_runs = [(p, f) for p, f in suite_runs if not p.name.startswith('_') and 'run_testsuite' in p.read_text()]
@@ -128,6 +212,8 @@ def main():
                 proc_args += ['--brickd', args.brickd]
             if args.list_tests:
                 proc_args += ['--list-tests']
+            if args.no_factory_reset:
+                proc_args += ['--no-factory-reset']
             if args.no_shuffle:
                 proc_args += ['--no-shuffle']
 
@@ -235,7 +321,7 @@ def main():
 
                         now = datetime.datetime.now().isoformat()
 
-                        meta_test = payload["testname"].split("/")[-1] in ["suite_setup", "suite_teardown", "setup", "teardown"]
+                        meta_test = payload["testname"].split("/")[-1] in ["suite_factory_reset", "suite_setup", "suite_teardown", "setup", "teardown"]
                         test_finished = False
 
                         match cmd:
@@ -258,17 +344,20 @@ def main():
 
                             case 'notify_test_failure':
                                 test_finished = True
-                                if not meta_test:
-                                    x: list[JTestCase] = jsuite.test_cases
-                                    x[-1].add_failure_info(payload["error"], payload["tb"], "failure")
+                                if meta_test:
+                                    # Otherwise failed setups and teardowns don't show up in the report, only the skipped tests.
+                                    jsuite.test_cases.append(JTestCase(payload["testname"], timestamp=now, classname=module_name, elapsed_sec=time.monotonic() - start))
+                                x: list[JTestCase] = jsuite.test_cases
+                                x[-1].add_failure_info(payload["error"], payload["tb"], "failure")
                                 tprint(red("Failure"), f"({time.monotonic() - start:.3f}s)")
                                 tprint("    " + "\n    ".join(x.removeprefix('  ') for x in payload["error"].split("\n")))
 
                             case 'notify_test_error':
                                 test_finished = True
-                                if not meta_test:
-                                    x: list[JTestCase] = jsuite.test_cases
-                                    x[-1].add_error_info(payload["error"], payload["tb"], "error")
+                                if meta_test:
+                                    jsuite.test_cases.append(JTestCase(payload["testname"], timestamp=now, classname=module_name, elapsed_sec=time.monotonic() - start))
+                                x: list[JTestCase] = jsuite.test_cases
+                                x[-1].add_error_info(payload["error"], payload["tb"], "error")
                                 tprint(purple("Error"), f"({time.monotonic() - start:.3f}s)")
                                 tprint("    " + "\n    ".join(payload["tb"].split("\n")))
 
@@ -342,6 +431,12 @@ def main():
         #     print("---stderr---")
         #     print(tc.stderr)
         #     print("\n\n\n")
+
+    if args.host is not None and args.firmware_elf is not None and not args.list_tests:
+        try:
+            save_and_erase_coredump(args.host, args.coredump_dir, args.firmware_elf, "after the last test", tprint)
+        except Exception:
+            tprint(red(f"Failed to save core dump after the last test:\n{traceback.format_exc()}"))
 
     if args.junit_xml:
         print(to_xml_report_string(result), file=sys.stdout)

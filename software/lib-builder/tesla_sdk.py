@@ -14,28 +14,25 @@ import subprocess
 
 S = Path(__file__).resolve().parents[1]
 ROOT = S / '.pio/tesla-sdk'
-# Official WARP 2.13.6 reference package (software/packages/config.json):
-# Tinkerforge/esp32-arduino-libs tf-esp-secure-20261022, versions.txt below.
+# Official WARP 2.14.0 reference package (software/packages/config.json).
 OFFICIAL_PACKAGE = {'repository': 'https://github.com/Tinkerforge/esp32-arduino-libs',
-                    'branch': 'tf-esp-secure-20261022',
-                    'commit': 'd80bc8e05ab1012010f5acd87ca974206a64f4ee'}
+                    'branch': 'tf-esp-secure-20261211',
+                    'commit': '1ea39bfaa34ba133b8911095fc2f551b05804014'}
 # Its versions.txt revisions are local `git am` commits (lib-builder/apply_patches.py)
 # and do not exist in the advertised public repositories (GitHub HTTP 422).
 # These are identifiers, NOT validated pins.
-UPSTREAM_PACKAGE_REVISIONS = {'builder': 'b63070e', 'esp-idf': 'a3afb692749', 'arduino': 'b280564c6'}
+UPSTREAM_PACKAGE_REVISIONS = {'builder': 'b63070e', 'esp-idf': 'f6af986d63e', 'arduino': 'b280564c6'}
 # Gaps of the superseded tf-esp-secure-20260922 reference stay documented; they
 # were never resolved and are not erased by the base update.
 PREVIOUS_UPSTREAM_PACKAGE_REVISIONS = {'builder': 'd5a56a1', 'esp-idf': 'd2a6bf5f2b4', 'arduino': 'fa903c6b9'}
-# Public bases verified for the 2026-10-22 official build window:
-# esp-idf release/v5.5 tip 3ea97e75 (tree 650876b9 == tag v5.5.6 commit 880a203a),
-# lib-builder master tip ce4c80a2, Tinkerforge arduino-esp32 tf-3-3-12 tip 0ca24d74.
+# Public sources selected for the December build window; not the manufacturer's binaries.
 PINS = {
-    'builder': ('https://github.com/espressif/esp32-arduino-lib-builder.git', 'ce4c80a2f6cbf8c55ba246ffa2000fcdb33d9e6c'),
-    'esp-idf-secure': ('https://github.com/espressif/esp-idf.git', '3ea97e7591b6a83f5d6f8e0cc7f1b16f27b2b855'),
-    'builder/components/arduino': ('https://github.com/Tinkerforge/arduino-esp32.git', '0ca24d74b6ec582e2780a9fdc9aadead8e272739'),
+    'builder': ('https://github.com/espressif/esp32-arduino-lib-builder.git', '5a3e8902334ef9d028194901ba863d704fdeafb4'),
+    'esp-idf-secure': ('https://github.com/espressif/esp-idf.git', 'ccb69226e40040d4e808341fc6535b068cd4c65c'),
+    'builder/components/arduino': ('https://github.com/Tinkerforge/arduino-esp32.git', '5f6f220efebe6990ed2cadae9338512621c645b4'),
 }
 IDF_BRANCH = 'release/v5.5'
-# Annotated tag object and peeled commit (GitHub API); HEAD is its merge into release/v5.5.
+# Annotated tag object and peeled commit (GitHub API).
 IDF_RELEASE_TAG = ('v5.5.6', '28871d80f730e6976c9bdc9c4cbff1c916e905a9', '880a203ae603d08a94d06aa01e0d6761958e5e9e')
 IDF_VERSION = (5, 5, 6)
 # Managed component versions recorded in the official versions.txt.
@@ -50,12 +47,12 @@ MANAGED_COMPONENT_HASHES = {
 # The NimBLE source policy is a closed singleton: exactly this patch and its inventory.
 NIMBLE_POLICY_FILES = ('sdk.patch', 'source-policy.json')
 # Upstream build_idf_libs.py refreshes cacrt_all.pem from curl.se at build time.
-# The official bundle bytes equal gen_crt_bundle.py over this dated release.
-CA_BUNDLE = 'lib-builder/cacert-2026-10-20.pem'
-CA_BUNDLE_SHA256 = '796f1389bfea13c0ed78f663b765baaff54a508e5483786bd6ece73c5e3e3cbe'
+# Freeze the curl.se release available at the time of the official build.
+CA_BUNDLE = 'lib-builder/cacert-2026-12-03.pem'
+CA_BUNDLE_SHA256 = 'e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12'
 IDF_CA_BUNDLE = 'components/mbedtls/esp_crt_bundle/cacrt_all.pem'
-IDF_CA_BUNDLE_PRISTINE_SHA256 = '50a6277ec69113f00c5fd45f09e8b97a4b3e32daa35d3a95ab30137a55386cef'
-SDK_LABEL = 'ESP-IDF 5.5.6 / Arduino ESP32 3.3.12 source-review candidate'
+IDF_CA_BUNDLE_PRISTINE_SHA256 = '909257516c3e376619363d830c41a72ae16469762c76f02fa26df38aa797a32d'
+SDK_LABEL = 'ESP-IDF 5.5.6 / Arduino ESP32 3.3.13 source-review candidate'
 
 def run(*args, cwd=None, **kw):
     print('+', *map(str, args), flush=True)
@@ -240,7 +237,7 @@ def verify_managed_components(builder, env):
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp) / local
             shutil.copytree(source, copy, symlinks=True)
-            for patch in sorted((patches / local).glob('*')) if (patches / local).is_dir() else ():
+            for patch in sorted((patches / local).rglob('*.rawpatch')):
                 undo = subprocess.run(['git', 'apply', '--reverse', '--check', str(patch)], cwd=copy, env=patch_env(copy),
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if undo.returncode == 0:
@@ -297,7 +294,8 @@ def verify_package(package, policy=STOCK_POLICY):
     import sys
     sys.path.insert(0, str(S))
     from installer_sdk_verify import verify_config_header
-    verify_config_header(cfg, (package / 'esp32/qio_qspi/include/sdkconfig.h').read_text())
+    verify_config_header(cfg, (package / 'esp32/qio_qspi/include/sdkconfig.h').read_text(),
+                         idf_commit=PINS['esp-idf-secure'][1])
     return manifest | {'disposition': 'noninstallable-fallback-review'}
 
 def unresolved_revisions():
@@ -342,9 +340,7 @@ def prepare_ca_bundle(idf):
         target.write_bytes(source.read_bytes())
 
 def ensure_idf_release_tag(idf, offline=False):
-    # Package version evidence from the real annotated release tag, not a label.
-    # build.sh derives the version from `git describe --all` while HEAD stays
-    # detached (CONFIG_ARDUINO_IDF_BRANCH ""): tags/v5.5.6-1-g<pin> -> 5.5.6.
+    # Verify the exact pinned release-branch descendant and annotated tag.
     rev = PINS['esp-idf-secure'][1]
     name, tag_object, tag_commit = IDF_RELEASE_TAG
     def get(*args):
@@ -357,9 +353,9 @@ def ensure_idf_release_tag(idf, offline=False):
             '+refs/tags/' + name + ':refs/tags/' + name, cwd=idf)
     if (get('rev-parse', 'refs/tags/' + name) != tag_object or
             get('rev-parse', name + '^{commit}') != tag_commit or
-            get('rev-parse', 'HEAD^2') != tag_commit or
-            get('rev-parse', 'HEAD^{tree}') != get('rev-parse', tag_commit + '^{tree}')):
-        raise ValueError('Pinned ESP-IDF is not the verified ' + name + ' release tree')
+            get('rev-parse', 'HEAD') != rev or
+            subprocess.run(['git', 'merge-base', '--is-ancestor', tag_commit, rev], cwd=idf).returncode):
+        raise ValueError('Pinned ESP-IDF is not the expected descendant of ' + name)
     # copy-libs.sh records `rev-parse --short HEAD`; a shallow clone would
     # abbreviate to 7 digits. The header verifier expects exactly 10.
     run('git', 'config', 'core.abbrev', '10', cwd=idf)
@@ -380,6 +376,9 @@ def apply_patches(tree, patches):
         if patch.suffix not in ('.patch', '.rawpatch'):
             continue
         relative = patch.parent.relative_to(patches)
+        if patches.name == 'managed_components' and patch.suffix == '.rawpatch':
+            # Raw managed-component patches use paths relative to their component root.
+            relative = Path(relative.parts[0])
         target = tree / relative
         # All patches are required, including managed components. Missing source
         # is a real preparation blocker rather than permission to skip a patch.
@@ -511,7 +510,7 @@ def prepare(build=False, policy=STOCK_POLICY, offline=False):
     if cache.exists() and str(idf) not in cache.read_text():
         import shutil
         shutil.move(builder / 'build', builder / 'build-plain-tag-rejected')
-    env = dict(os.environ, IDF_PATH=str(idf), IDF_TOOLS_PATH=os.environ.get('IDF_TOOLS_PATH', str(ROOT / 'tools')), AR_SOURCE_BRANCH='tf-3-3-12')
+    env = dict(os.environ, IDF_PATH=str(idf), IDF_TOOLS_PATH=os.environ.get('IDF_TOOLS_PATH', str(ROOT / 'tools')), AR_SOURCE_BRANCH='tf-3-3-13')
     if not offline:
         run('bash', idf / 'install.sh', 'esp32', env=env, cwd=builder)
     command = '. "$IDF_PATH/export.sh" && ./build.sh -s -t esp32 -b reconfigure'

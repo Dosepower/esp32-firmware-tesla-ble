@@ -2,20 +2,24 @@
 
 # Tests for calendar prices
 
-import time
+import datetime
+from zoneinfo import ZoneInfo
 import tinkerforge_util as tfutil
 tfutil.create_parent_module(__file__, 'software')
-from software.test_runner.test_context import run_testsuite, TestContext
-from software.src.modules.day_ahead_prices.tests._common import make_prices, midnight_today_minutes, SLOTS_PER_DAY, SLOTS_TOTAL
+from software.test_runner.test_context import run_testsuite, TestContext, midnight_today_minutes
+from software.src.modules.day_ahead_prices.tests._common import make_prices, SLOTS_PER_DAY, SLOTS_TOTAL
+from software.src.modules.day_ahead_prices.generated.price_source_enum import PriceSource
+from software.src.modules.day_ahead_prices.generated.resolution_enum import Resolution
 
 
 def suite_setup(tc: TestContext):
+    tc.require_modules('day_ahead_prices', 'rtc')
     # Calendar prices are only applied once the clock is synced (needed for the day of week)
     tc.wait_for_clock_synced()
 
     config = tc.api('day_ahead_prices/config')
     config['enable'] = True
-    config['source'] = 1  # Push
+    config['source'] = PriceSource.PUSH
     config['enable_calendar'] = True
     tc.api('day_ahead_prices/config_update', config)
 
@@ -24,7 +28,7 @@ def setup(tc: TestContext):
     # Clear spot prices of a previous test (e.g. test_push_plus_calendar)
     tc.api('day_ahead_prices/prices_update', {
         'first_date': midnight_today_minutes(),
-        'resolution': 0,
+        'resolution': Resolution.MIN15,
         'prices': [0] * 192,
     })
 
@@ -79,18 +83,23 @@ def test_per_day_pattern(tc: TestContext):
     tc.assert_eq(cal_prices, calendar['prices'])
 
     # The prices endpoint should contain today's and tomorrow's values.
-    # Determine today's weekday and verify the first 96 slots match.
-    now = time.time()
-    wday = time.gmtime(now).tm_wday
-    expected_today = (wday + 1) * 100 * 10  # ct/100 -> ct/1000
+    # The device uses its local time zone to determine today's weekday.
+    tz = ZoneInfo(tc.api('ntp/config')['timezone'])
 
-    prices_state = tc.api('day_ahead_prices/prices')
-    actual_prices = prices_state.get('prices', [])
-    tc.assert_ge(SLOTS_PER_DAY, len(actual_prices))
+    def check():
+        wday = datetime.datetime.now(tz).weekday()  # Monday=0, as in the calendar
+        expected_today = (wday + 1) * 100 * 10  # ct/100 -> ct/1000
 
-    # First slots should be today's price
-    for p in actual_prices[:SLOTS_PER_DAY]:
-        tc.assert_eq(expected_today, p)
+        prices_state = tc.api('day_ahead_prices/prices')
+        actual_prices = prices_state.get('prices', [])
+        tc.assert_ge(SLOTS_PER_DAY, len(actual_prices))
+
+        # First slots should be today's price
+        for p in actual_prices[:SLOTS_PER_DAY]:
+            tc.assert_eq(expected_today, p)
+
+    # Around midnight the device regenerates the prices for the new day.
+    tc.wait_for(check)
 
 
 def test_push_plus_calendar(tc: TestContext):
@@ -100,7 +109,7 @@ def test_push_plus_calendar(tc: TestContext):
     first_date = midnight_today_minutes()
     payload = {
         'first_date': first_date,
-        'resolution': 0,  # Min15
+        'resolution': Resolution.MIN15,
         'prices': spot_prices,
     }
 
@@ -126,6 +135,7 @@ def test_push_plus_calendar(tc: TestContext):
 
 
 def suite_teardown(tc: TestContext):
+    tc.require_modules('day_ahead_prices', 'rtc')
     tc.api('day_ahead_prices/calendar', {'prices': [0] * SLOTS_TOTAL})
 
     config = tc.api('day_ahead_prices/config')

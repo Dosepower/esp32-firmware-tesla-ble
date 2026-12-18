@@ -24,6 +24,8 @@ import * as util from "../../ts/util";
 import * as API from "../../ts/api";
 import YaMD5 from "../../ts/yamd5";
 import { h, Fragment } from "preact";
+import { computed } from '@preact/signals';
+import { DeepSignal, peek } from "deepsignal";
 import { translate_unchecked, __ } from "../../ts/translation";
 import {
     ConfigComponent,
@@ -53,61 +55,24 @@ import { useEffect, useState } from "preact/hooks";
 import { CMAuthType } from "../cm_networking/generated/cm_auth_type.enum";
 import { ChargeAuth } from "../charge_authorization/api";
 import * as options from "../../options";
+import { auth_info } from "../charge_manager/main"
 
-//#if MODULE_CHARGE_MANAGER_AVAILABLE
-export async function get_charge_manager_auth_info(auth_type_filter?: CMAuthType[]): Promise<(ChargeAuth & {charger_name: string})[]> {
-    let cm_state = API.get("charge_manager/state");
-    let now = API.get("info/keep_alive").uptime;
-    let auths:(ChargeAuth & {charger_name?: string})[][] = [];
-    try {
-        auths = JSON.parse(await util.download("/charge_manager/auth_info", false).then(x => x.text()));
-    } catch (e) {
-        console.error("Failed to fetch charge_manager/auth_info:", e);
-        return [];
-    }
+export type NFCSeenTag = util.NoExtraProperties<
+    API.getType['nfc/seen_tags_at'][0]
+    & { seen_at_str: string, charger_name?: string | null, is_this_device?: boolean }
+>;
 
-    let chargers = Math.min(auths.length, cm_state.chargers.length);
-
-    let result = [] as (ChargeAuth & {charger_name: string})[];
-    let result_json_cache: string[] = [];
-
-    for (let charger_idx = 0; charger_idx < chargers; charger_idx++) {
-        const charger_name = cm_state.chargers[charger_idx].n;
-
-        for (let auth of auths[charger_idx]) {
-            if (auth.seen_at == 0)
-                continue;
-
-            if (auth_type_filter && auth_type_filter.indexOf(auth.auth_info[0]) == -1)
-                continue;
-
-            auth.charger_name = charger_name;
-            auth.seen_at = now - auth.seen_at;
-
-            const info_json = JSON.stringify(auth.auth_info);
-
-            let idx = result_json_cache.indexOf(info_json);
-            if (idx == -1) {
-                result.push(auth as (ChargeAuth & {charger_name: string}));
-                result_json_cache.push(info_json);
-            } else if (auth.seen_at < result[idx].seen_at) {
-                result[idx] = auth as (ChargeAuth & {charger_name: string});
-            }
-        }
-    }
-
-    return result;
+interface TinkerforgeNFC {
+    getDeviceId: () => string | null;
+    isSupported?: () => boolean;
+    isEnabled: () => boolean;
 }
-//#endif
-
-// Get NFC tags from managed chargers, merged with local seen tags.
-// Returns all seen tags (local + remote), deduplicated.
-export type NFCSeenTag = API.getType['nfc/seen_tags'][0] & { charger_name?: string | null, is_this_device?: boolean };
 
 // Read the NFC tag ID of the smartphone this web interface is running on.
 function get_phone_nfc_id(): string | null {
-    const nfc = (window as any).tinkerforge_nfc;
-    if (nfc?.isSupported?.() && typeof nfc.getDeviceId === 'function') {
+    const nfc: TinkerforgeNFC | undefined = (window as any).tinkerforge_nfc;
+
+    if (nfc?.isSupported?.()) {
         return nfc.getDeviceId();
     }
     return null;
@@ -115,50 +80,36 @@ function get_phone_nfc_id(): string | null {
 
 // Prepend a synthetic "this smartphone" entry (tag_type 6 == PHONE) so the
 // phone shows up in the seen-tags discovery list
-function with_phone_seen_tag(tags: NFCSeenTag[]): NFCSeenTag[] {
+function with_phone_seen_tag(now: number, tags: NFCSeenTag[]): NFCSeenTag[] {
     const phone_id = get_phone_nfc_id();
     if (phone_id === null) {
         return tags;
     }
 
     const rest = tags.filter(t => t.tag_id !== phone_id || t.tag_type !== 6);
-    return [{tag_id: phone_id, tag_type: 6, last_seen: 0, charger_name: null, is_this_device: true}, ...rest];
+    return [{tag_id: phone_id, tag_type: 6, seen_at: now, seen_at_str: util.timestamp_sec_to_date(now / 1000), charger_name: null, is_this_device: true}, ...rest];
 }
-
-async function fetch_all_seen_tags(): Promise<NFCSeenTag[]> {
-    let now = API.get("info/keep_alive").uptime;
-
-    if (!util.is_central_management_enabled()) {
-        return with_phone_seen_tag(API.get('nfc/seen_tags')?.map(t => {
-            const tag: NFCSeenTag = {...t, charger_name: null, last_seen: t.last_seen != 0 ? now - t.last_seen : 0};
-            return tag;
-        }) ?? []);
-    } else {
-        return with_phone_seen_tag((await get_charge_manager_auth_info([CMAuthType.NFC, CMAuthType.InjectedNFC])).map(x => ({
-            tag_id: (x.auth_info[1] as any).tag_id,
-            tag_type: (x.auth_info[1] as any).tag_type,
-            last_seen: x.seen_at != 0 ? now - x.seen_at : 0,
-            charger_name: x.charger_name,
-        } as NFCSeenTag)));
-    }
-}
-
-// Cache of the last fetched seen tags, so that other modules (e.g. the NFC
-// automation plugins) can access them synchronously. Updated whenever
-// refresh_seen_tags fetches new tags.
-let cached_seen_tags: NFCSeenTag[] = [];
 
 export function get_all_seen_tags(): NFCSeenTag[] {
-    return cached_seen_tags;
-}
+    const now = new Date().valueOf();
 
-function refresh_seen_tags(users: Users) {
-    fetch_all_seen_tags().then((tags) => {
-        cached_seen_tags = tags;
-        users.setState({seenTags: tags});
-    }).catch((e) => {
-        console.error("Failed to refresh seen NFC tags:", e);
-    });
+     if (!util.is_central_management_enabled()) {
+        const boot_up = now - peek(API.get("info/keep_alive"), "uptime");
+        return with_phone_seen_tag(now, API.get('nfc/seen_tags_at').map(t => {
+            const tag: NFCSeenTag = {...t, charger_name: null, seen_at_str: util.timestamp_sec_to_date((boot_up + t.seen_at) / 1000)};
+            return tag;
+        }));
+    } else {
+        return with_phone_seen_tag(now, (auth_info.value
+                                            .filter(x => [CMAuthType.NFC, CMAuthType.InjectedNFC].indexOf(x.auth_info[0]) >= 0)
+                                            .map(x => ({
+                                                tag_id: (x.auth_info[1] as any).tag_id,
+                                                tag_type: (x.auth_info[1] as any).tag_type,
+                                                seen_at: x.seen_at,
+                                                seen_at_str: x.seen_at_str,
+                                                charger_name: x.charger_name,
+                                            }))));
+    }
 }
 
 export function UsersNavbar() {
@@ -182,9 +133,8 @@ type UsersConfig = Omit<API.getType["users/config"], "users"> & {
 
 interface UsersState {
     userSlotEnabled: boolean;
+    showUserSlotInvalidFeedback: boolean;
     nfcDeadtime: number;
-
-    seenTags: NFCSeenTag[];
 
     editUser: User;
     editUserNfcTags: API.getType["nfc/config"]["authorized_tags"];
@@ -195,23 +145,8 @@ interface UsersState {
 //#endif
 }
 
-// This is a bit hacky: the user modification API can take some time because it writes the changed user/display name to flash
-// The API will block up to five seconds, but just to be sure we try this twice.
-function retry_once<T>(fn: () => Promise<T>, topic: string) {
-    return fn().catch(() => {
-        util.remove_alert(topic);
-        return fn();
-    });
-}
-
 function remove_user(id: number) {
-    return retry_once(
-        () =>
-            API.call("users/remove", { id: id }, () =>
-                __("users.script.save_failed"),
-            ),
-        "users_remove_failed",
-    );
+    return API.call("users/remove", { id: id }, () => __("users.script.save_failed"));
 }
 
 function modify_user(u: User) {
@@ -226,28 +161,21 @@ function modify_user(u: User) {
         u.digest_hash = null;
 
     let { password, is_invalid, ...user } = u;
-    return retry_once(
-        () => API.call("users/modify", user, () => __("users.script.save_failed")),
-        "users_modify_failed",
-    );
+    return API.call("users/modify", user, () => __("users.script.save_failed"));
 }
 
 function modify_unknown_user(name: string) {
-    return retry_once(
-        () =>
-            API.call(
-                "users/modify",
-                {
-                    id: 0,
-                    display_name: name,
-                    username: null,
-                    current: null,
-                    digest_hash: null,
-                    roles: null,
-                },
-                () => __("users.script.save_failed"),
-            ),
-        "users_modify_failed",
+    return API.call(
+        "users/modify",
+        {
+            id: 0,
+            display_name: name,
+            username: null,
+            current: null,
+            digest_hash: null,
+            roles: null,
+        },
+        () => __("users.script.save_failed"),
     );
 }
 
@@ -260,10 +188,7 @@ function add_user(u: User) {
         : "";
 
     let { password, is_invalid, ...user } = u;
-    return retry_once(
-        () => API.call("users/add", user, () => __("users.script.save_failed")),
-        "users_add_failed",
-    );
+    return API.call("users/add", user, () => __("users.script.save_failed"));
 }
 
 //#if MODULE_NFC_AVAILABLE
@@ -284,28 +209,13 @@ function NfcTagsSection({
     currentUserId,
     currentUsername
 }: NfcTagsSectionProps) {
-    // Force a re-render once per second so the "last seen" duration keeps
-    // ticking even when no other API event triggers a refresh.
-    const [, forceUpdate] = useState(0);
-    useEffect(() => {
-        const handler = () => forceUpdate(n => n + 1);
-        util.addApiEventListener('info/keep_alive', handler);
-        return () => util.eventTarget.removeEventListener('info/keep_alive', handler);
-    }, []);
-
     const getRows = (): TableRow[] => {
         const uptime = API.get('info/keep_alive').uptime;
         return nfcConfig.filter(tag => tag.user_id == currentUserId).map((tag, j) => {
             const seen = seenTags.find(
                 (s) => s.tag_id === tag.tag_id && s.tag_type === tag.tag_type,
             );
-            // seen.last_seen is the absolute uptime at which the tag was last
-            // seen; subtract the current uptime to get a live "ms ago" value.
-            const lastSeenText = seen && seen.last_seen != 0
-                ? __("nfc.content.last_seen") +
-                  util.format_timespan_ms(uptime - seen.last_seen) +
-                  __("nfc.content.last_seen_suffix")
-                : "";
+            const lastSeenText = seen?.seen_at_str
             return {
                 columnValues: [
                     tag.tag_id,
@@ -381,14 +291,11 @@ function NfcTagsSection({
                 addTitle={__("users.content.nfc_add_tag")}
                 onAddShow={async () => setEditTag({user_id: currentUserId, tag_type: 0, tag_id: ""})}
                 onAddGetChildren={() => {
-                    const uptime = API.get('info/keep_alive').uptime;
                     let filtered = seenTags
                                     .filter((t) => t.tag_id !== "")
                                     .map((t) => {
                                         const error = getTagError(t);
-                                        const lastSeenText = t.last_seen != 0
-                                            ? __("nfc.content.last_seen") + util.format_timespan_ms(uptime - t.last_seen) + __("nfc.content.last_seen_suffix")
-                                            : "";
+                                        const lastSeenText = t.seen_at_str;
                                         return (
                                             <DiscoveryResultItem
                                                 key={`${t.tag_type}-${t.tag_id}`}
@@ -546,8 +453,7 @@ function EvsSection({
                                         labelAdd={<Plus />}
                                         error={error}
                                         onClick={() => {
-                                            evConfig[i].user_id = currentUserId;
-                                            onEvConfig(evConfig);
+                                            onEvConfig(evConfig.map((cfg, k) => k == i ? {...cfg, user_id: currentUserId} : cfg));
                                         }}
                                     >
                                         <div class="text-muted small font-monospace">
@@ -651,9 +557,9 @@ function EditUserFormContent({
                     max={32000}
                 />
             </FormRow>
-            <FormRow label={__("users.content.edit_user_password")} help={__("users.content.edit_user_password_help")}>
+            <FormRow label={__("users.content.edit_user_password")}>
+                {/* Do not add a length limit etc. here: Passwords are hashed anyway, so whatever the user can produce in the input's value, we accept. */}
                 <InputPassword
-                    maxLength={64}
                     value={user.password === undefined ? user.digest_hash : user.password}
                     onValue={(v) => onUserChange({ password: v })}
                     required={password == 'required'}
@@ -706,14 +612,9 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
                 },
                 editUserNfcTags: [],
                 nfcDeadtime: 0,
-                seenTags: [],
                 editUserEvs: []
             },
         );
-
-        util.addApiEventListener('info/keep_alive', () => {
-            this.setState({});
-        });
 
         //#if MODULE_EVSE_COMMON_AVAILABLE
         util.addApiEventListener("evse/slots", () => {
@@ -728,23 +629,6 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
             this.setState({
                 nfcDeadtime: API.get("nfc/config").deadtime_post_start,
             });
-        });
-
-        util.addApiEventListener("nfc/seen_tags", () => {
-            if (!util.is_central_management_enabled()) {
-                refresh_seen_tags(this);
-            }
-        });
-
-        util.addApiEventListener("charge_manager/state", () => {
-          let cm_state = API.get("charge_manager/state");
-            if (util.is_central_management_enabled() && cm_state.auth_changed) {
-                refresh_seen_tags(this);
-            }
-        });
-
-        util.addApiEventListener("charge_manager/config", () => {
-            refresh_seen_tags(this);
         });
         //#endif
     }
@@ -908,7 +792,7 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
                                 checked={user_slot_allowed && state.userSlotEnabled}
                                 disabled={!user_slot_allowed}
                                 className={
-                                    !user_slot_allowed && state.userSlotEnabled
+                                    (!user_slot_allowed && state.userSlotEnabled) || state.showUserSlotInvalidFeedback
                                         ? "is-invalid"
                                         : ""
                                 }
@@ -1019,7 +903,7 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
                                             //#if MODULE_NFC_AVAILABLE
                                             users={state.users}
                                             nfcConfig={state.editUserNfcTags}
-                                            seenTags={state.seenTags}
+                                            seenTags={get_all_seen_tags()}
                                             onNfcConfig={(cfg) => this.setState({editUserNfcTags: cfg})}
                                             //#endif
                                             //#if MODULE_EV_AVAILABLE
@@ -1086,6 +970,12 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
                                     },
                                     onRemoveClick: async () => {
                                         await remove_user(user.id);
+//#if MODULE_EVSE_COMMON_AVAILABLE
+                                        if (API.get("users/config").users.filter(x => x.id != user.id && x.id != 0 /*anonymous*/).length == 0) {
+                                            await API.save("evse/user_enabled", { enabled: false });
+                                            this.setState({showUserSlotInvalidFeedback: true});
+                                        }
+//#endif
                                         return true;
                                     },
                                 };
@@ -1139,7 +1029,7 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
                                     //#if MODULE_NFC_AVAILABLE
                                     users={state.users}
                                     nfcConfig={state.editUserNfcTags}
-                                    seenTags={state.seenTags}
+                                    seenTags={get_all_seen_tags()}
                                     onNfcConfig={(cfg) => this.setState({editUserNfcTags: cfg})}
                                     //#endif
                                     //#if MODULE_EV_AVAILABLE
@@ -1184,14 +1074,27 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
                                 // in case another user was added while the add modal was open.
                                 let next_user_id = API.get("users/config").next_user_id;
                                 if (state.editUser.id != next_user_id) {
-                                    for (let cfg of state.editUserNfcTags)
-                                        if (cfg.user_id == state.editUser.id)
+                                    //#if MODULE_NFC_AVAILABLE
+                                    for (let cfg of state.editUserNfcTags) {
+                                        if (cfg.user_id == state.editUser.id) {
                                             cfg.user_id = next_user_id;
+                                        }
+                                    }
+                                    //#endif
+
+                                    //#if MODULE_EV_AVAILABLE
+                                    for (let cfg of state.editUserEvs) {
+                                        if (cfg.user_id == state.editUser.id) {
+                                            cfg.user_id = next_user_id;
+                                        }
+                                    }
+                                    //#endif
 
                                     state.editUser.id = next_user_id;
                                 }
 
                                 await add_user(state.editUser);
+                                this.setState({showUserSlotInvalidFeedback: false});
 
                                 //#if MODULE_NFC_AVAILABLE
                                 let nfc_config = API.get("nfc/config")
@@ -1225,14 +1128,10 @@ export class Users extends ConfigComponent<"users/config", {}, UsersState> {
                                 if (ownerName === undefined) {
                                   ownerName = "";
                                 }
-                                const seen = this.state.seenTags.find(
+                                const seen = get_all_seen_tags().find(
                                     (s) => s.tag_id === tag.tag_id && s.tag_type === tag.tag_type,
                                 );
-                                const lastSeenText = seen && seen.last_seen != 0
-                                    ? __("nfc.content.last_seen") +
-                                    util.format_timespan_ms(API.get("info/keep_alive").uptime - seen.last_seen) +
-                                    __("nfc.content.last_seen_suffix")
-                                    : "";
+                                const lastSeenText = seen?.seen_at_str;
 
                                 return {
                                     columnValues: [

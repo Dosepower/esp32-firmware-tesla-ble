@@ -244,7 +244,7 @@ def verify_archive(data):
     require(objects > 0 and pos == len(data), "empty archive or trailing bytes")
 
 
-def verify_config_header(cfg, header):
+def verify_config_header(cfg, header, *, idf_commit=PINS["esp-idf-secure"][1]):
     defines = {}
     for line in header.splitlines():
         if not re.search(r"\bCONFIG_\w+", line):
@@ -268,7 +268,7 @@ def verify_config_header(cfg, header):
     # Kconfig values. Accept only the detached pinned IDF identity, never an
     # arbitrary added CONFIG_* define or a source-config override.
     metadata = {"CONFIG_ARDUINO_IDF_BRANCH": '""',
-                "CONFIG_ARDUINO_IDF_COMMIT": '"' + PINS["esp-idf-secure"][1][:10] + '"'}
+                "CONFIG_ARDUINO_IDF_COMMIT": '"' + idf_commit[:10] + '"'}
     present = set(metadata) & set(resolved)
     if present:
         require(present == set(metadata) and not set(metadata) & set(cfg) and

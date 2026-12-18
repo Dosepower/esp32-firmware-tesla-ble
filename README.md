@@ -43,7 +43,7 @@ Das ist der Quellstand dieses Forks vor den reinen Build- und Doku-Commits, sieh
 
 ## Änderungen gegenüber dem Original (Kurzfassung)
 
-Basis ist der Tinkerforge-Tag `warp4-2.13.6` (`afa5c782`).
+Basis ist der Tinkerforge-Tag `warp4-2.14.0` (`36e7147d5`). Die oben beschriebenen Wallbox-Messwerte stammen aus dem Vorgänger und sind keine Hardware-Freigabe für 2.14.0.
 13 Originaldateien sind geändert, alles andere ist neu, keine Originaldatei ist entfernt.
 Details mit Tests stehen in [docs/changes-from-upstream.md](docs/changes-from-upstream.md).
 

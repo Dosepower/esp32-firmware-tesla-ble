@@ -54,14 +54,11 @@ static bool action_starts_charge(AutomationActionID id, const Config *cfg)
 }
 #endif
 
-Automation::Automation()
+void Automation::pre_setup()
 {
     trigger_prototypes.push_back({AutomationTriggerID::None, *Config::Null()});
     action_prototypes.push_back({AutomationActionID::None, *Config::Null()});
-}
 
-void Automation::pre_setup()
-{
     register_action(
         AutomationActionID::Print,
         Config::Object({
@@ -115,7 +112,7 @@ void Automation::setup()
         }
     }
 
-    // Create Config::Objects here and not during pre-setup so that other module can registertriggers and actions
+    // Create Config::Objects here and not during pre-setup so that other module can register triggers and actions
     // but the automation config can still be loaded at the beginning of the setup stage.
 
     config_tasks_prototype = Config::Object({
@@ -209,9 +206,7 @@ void Automation::handle_cron_task()
     bool need_cron = has_task_with_trigger(AutomationTriggerID::Cron);
 
     if (need_cron && cron_task_id == 0) {
-        cron_task_id = task_scheduler.scheduleWithFixedDelay([this]() {
-            static int last_min = 0;
-            static bool was_synced = false;
+        cron_task_id = task_scheduler.scheduleWithFixedDelay([this, last_min = static_cast<uint8_t>(0), was_synced = false]() mutable {
             timeval tv;
             bool is_synced = rtc.clock_synced(&tv);
             tm time_struct;
@@ -303,50 +298,62 @@ void Automation::register_trigger(AutomationTriggerID id, const Config &cfg, Val
 
 void Automation::set_enabled(AutomationActionID id, bool enable)
 {
+    auto enabled_actions = state.get("enabled_actions");
+
+    // Use a range-based loop to elide a lot of config sanity checks.
+    size_t i = 0;
+    for (const auto &a : enabled_actions) {
+        if (a.asEnum<AutomationActionID>() == id) {
+            if (!enable) {
+                enabled_actions->remove(i);
+            }
+            return;
+        }
+
+        ++i;
+    }
+
+    if (!enable)
+        return;
+
+    // Not already in enabled_actions -> add now.
+
     if (action_map.find(id) == action_map.end()) {
         logger.printfln("Action %u is not registered", static_cast<uint>(id));
         return;
     }
 
-    auto enabled_actions = state.get("enabled_actions");
-
-    for (size_t i = 0; i < enabled_actions->count(); ++i) {
-        if (enabled_actions->get(i)->asEnum<AutomationActionID>() == id) {
-            if (!enable) {
-                enabled_actions->remove(i);
-            }
-
-            return;
-        }
-    }
-
-    if (enable) {
-        enabled_actions->add()->updateEnum(id);
-    }
+    enabled_actions->add()->updateEnum(id);
 }
 
 void Automation::set_enabled(AutomationTriggerID id, bool enable)
 {
+    auto enabled_triggers = state.get("enabled_triggers");
+
+    // Use a range-based loop to elide a lot of config sanity checks.
+    size_t i = 0;
+    for (const auto &t : enabled_triggers) {
+        if (t.asEnum<AutomationTriggerID>() == id) {
+            if (!enable) {
+                enabled_triggers->remove(i);
+            }
+            return;
+        }
+
+        ++i;
+    }
+
+    if (!enable)
+        return;
+
+    // Not already in enabled_actions -> add now.
+
     if (trigger_map.find(id) == trigger_map.end()) {
         logger.printfln("Trigger %u is not registered", static_cast<uint>(id));
         return;
     }
 
-    auto enabled_triggers = state.get("enabled_triggers");
-
-    for (size_t i = 0; i < enabled_triggers->count(); ++i) {
-        if (enabled_triggers->get(i)->asEnum<AutomationTriggerID>() == id) {
-            if (!enable) {
-                enabled_triggers->remove(i);
-            }
-
-            return;
-        }
-    }
-
-    if (enable) {
-        enabled_triggers->add()->updateEnum(id);
-    }
+    enabled_triggers->add()->updateEnum(id);
 }
 
 bool Automation::trigger(AutomationTriggerID number, void *data, IAutomationBackend *backend)

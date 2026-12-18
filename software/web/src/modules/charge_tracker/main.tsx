@@ -43,7 +43,7 @@ import { NavbarItem } from "../../ts/components/navbar_item";
 import { StatusSection } from "../../ts/components/status_section";
 import { BatteryCharging, Calendar, Clock, Download, User, List, Send, Mail, Zap } from "react-feather";
 import { CSVFlavor } from "./generated/csv_flavor.enum";
-import { Language } from "../../ts/language";
+import { Language } from "../../generated/language.enum";
 import { GenerationState } from "./generated/generation_state.enum";
 import { FileType } from "./generated/file_type.enum";
 import { CMAuthType } from "../cm_networking/generated/cm_auth_type.enum";
@@ -234,6 +234,28 @@ function download_charge_log(content: BlobPart, language: Language, start_date: 
     util.downloadToFile(content, `${file_type}-${name}-${period}.${extension}`, content_type);
 }
 
+//#if MODULE_REMOTE_ACCESS_AVAILABLE
+function NextChargeLogSend({timestamp_min}: {timestamp_min: number}) {
+    let waiting_for_disconnect = false;
+//#if MODULE_EVSE_COMMON_AVAILABLE
+    const iec_state = API.get("evse/state")?.iec61851_state;
+    // IEC 61851 states B through D indicate a connected vehicle.
+    if (timestamp_min !== 0 && iec_state >= 1 && iec_state <= 3) {
+        const now = API.get("rtc/time");
+        waiting_for_disconnect = !!now &&
+            Date.UTC(now.year, now.month - 1, now.day, now.hour, now.minute, now.second) > timestamp_min * 60000;
+    }
+//#endif
+    const value = timestamp_min === 0 ? __("charge_tracker.content.never")
+                : waiting_for_disconnect ? __("charge_tracker.content.send_after_disconnect")
+                : util.timestamp_min_to_date(timestamp_min);
+
+    return <FormRow label={__("charge_tracker.content.next_send")}>
+        <InputText value={value}/>
+    </FormRow>;
+}
+//#endif
+
 export class ChargeTracker extends ConfigComponent<'charge_tracker/config', {status_ref?: RefObject<ChargeTrackerStatus>}, ChargeTrackerState> {
     constructor() {
         super('charge_tracker/config',
@@ -343,9 +365,10 @@ export class ChargeTracker extends ConfigComponent<'charge_tracker/config', {sta
         const users_config = API.get('users/config');
 
         return remote_upload_configs.map((send_config, index) => {
-            const user_filter_str = send_config.user_filter === -2 ? __("charge_tracker.script.all_users") :
-                                  send_config.user_filter === -1 ? __("charge_tracker.script.deleted_users") :
-                                  this.get_user_display_name(send_config.user_filter, users_config.users);
+            const user_filter_str = send_config.user_filter === -3 ? __("charge_tracker.script.configured_users") :
+                                    send_config.user_filter === -2 ? __("charge_tracker.script.all_users") :
+                                    send_config.user_filter === -1 ? __("charge_tracker.script.deleted_users") :
+                                    this.get_user_display_name(send_config.user_filter, users_config.users);
 
             const file_type_str = send_config.file_type === 0 ? "PDF" : "CSV";
             const target_user_str = this.get_remote_access_user_email(send_config.user_id, API.get("remote_access/config").users);
@@ -377,7 +400,7 @@ export class ChargeTracker extends ConfigComponent<'charge_tracker/config', {sta
                 editAdditionalFooterButtons: (
                     <Button
                         variant="info"
-                        disabled={this.state.new_remote_upload_config.user_id === 0 || this.state.generator_state != GenerationState.Ready}
+                        disabled={!this.canTestSendChargeLog()}
                         onClick={async (e) => {
                             e.preventDefault();
                             await this.testSendChargeLog();
@@ -416,8 +439,12 @@ export class ChargeTracker extends ConfigComponent<'charge_tracker/config', {sta
     }
 
     get_remote_access_user_email(user_id: number, users: API.getType['remote_access/config']['users']): string {
-        const user = users.find(u => u.id === user_id);
-        return user.email
+        return users.find(u => u.id === user_id)?.email ?? __("charge_tracker.script.deleted_user");
+    }
+
+    canTestSendChargeLog() {
+        return this.state.generator_state === GenerationState.Ready
+            && API.get("remote_access/config").users.some(u => u.id === this.state.new_remote_upload_config.user_id);
     }
 
     async testSendChargeLog() {
@@ -425,6 +452,9 @@ export class ChargeTracker extends ConfigComponent<'charge_tracker/config', {sta
             const config = this.state.new_remote_upload_config;
             const remote_access_config = API.get("remote_access/config");
             const user = remote_access_config.users.find(u => u.id === config.user_id);
+            if (!user) {
+                return;
+            }
 
             // Get last month's time range
             const now = new Date();
@@ -705,7 +735,7 @@ export class ChargeTracker extends ConfigComponent<'charge_tracker/config', {sta
                         addAdditionalFooterButtons={
                             <Button
                                 variant="info"
-                                disabled={this.state.new_remote_upload_config.user_id === 0 || this.state.generator_state != GenerationState.Ready}
+                                disabled={!this.canTestSendChargeLog()}
                                 onClick={async (e) => {
                                     e.preventDefault();
                                     await this.testSendChargeLog();
@@ -718,9 +748,7 @@ export class ChargeTracker extends ConfigComponent<'charge_tracker/config', {sta
                         }
                     />
                 </FormRow>
-                <FormRow label={__("charge_tracker.content.next_send")}>
-                    <InputText value={state.next_upload_timestamp_min == 0 ? __("charge_tracker.content.never") : util.timestamp_min_to_date(state.next_upload_timestamp_min)}/>
-                </FormRow>
+                <NextChargeLogSend timestamp_min={state.next_upload_timestamp_min}/>
             </>
 
         const onDropdownClick = async (remote_access_user_uuid: string) => {
@@ -986,6 +1014,8 @@ export class ChargeTrackerStatus extends Component {
         let ev_name = undefined;
         let ev_soc = undefined;
 //#if MODULE_EV_AVAILABLE
+//#if MODULE_EVSE_COMMON_AVAILABLE
+        // The currently connected EV (ev/state) only exists on chargers.
         let ev_state = API.get("ev/state");
         let evs = API.get("ev/config").evs;
         if (ev_state.mac != "") {
@@ -997,6 +1027,7 @@ export class ChargeTrackerStatus extends Component {
             ev_name = __("charge_tracker.status.unknown_ev")
         }
         ev_soc = ev_state.soc;
+//#endif
 //#endif
 
 //#if MODULE_EVSE_COMMON_AVAILABLE

@@ -41,8 +41,10 @@ class PermanentAllocationTests(unittest.TestCase):
         (cls.build / "arena.h").write_text(header.replace(assertion, "    // Target-width assertion exempted for native ABI only."))
         for name in ("arena.cpp", "malloc.h"):
             (cls.build / name).write_bytes((tools / name).read_bytes())
-        for name in ("event_log_prefix.h", "gcc_warnings.h"):
+        for name in ("event_log_prefix.h", "gcc_warnings.h", "main_available_end.h"):
             (cls.build / name).write_text("// Unused native platform shim.\n")
+        # 2.14.0 arena.h uses generated module availability; the native harness has no debug module.
+        (cls.build / "main_available.h").write_text("#define MODULE_DEBUG_AVAILABLE() 0\n")
         (cls.build / "main_dependencies.h").write_text(
             "struct ArenaLogger { void printfln(const char *, ...) {} };\n"
             "inline ArenaLogger arena_logger;\n#define logger arena_logger\n")
